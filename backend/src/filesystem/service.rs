@@ -25,7 +25,15 @@ fn can_write_path(path: &Path) -> bool {
         Ok(c) => c,
         Err(_) => return false,
     };
-    unsafe { libc::faccessat(libc::AT_FDCWD, c_path.as_ptr(), libc::W_OK, libc::AT_EACCESS) == 0 }
+    // glibc/musl 导出 AT_EACCESS；Android Bionic 有此标志（unistd.h，值 0x2）
+    // 但 libc crate 未导出，按原始值传入。
+    #[cfg(target_os = "android")]
+    const AT_EACCESS: libc::c_int = 0x0000_0002;
+    #[cfg(not(target_os = "android"))]
+    let at_eaccess = libc::AT_EACCESS;
+    #[cfg(target_os = "android")]
+    let at_eaccess = AT_EACCESS;
+    unsafe { libc::faccessat(libc::AT_FDCWD, c_path.as_ptr(), libc::W_OK, at_eaccess) == 0 }
 }
 
 #[cfg(not(target_os = "windows"))]

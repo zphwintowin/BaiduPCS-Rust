@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  FileProvider 可对外发 URI 的白名单：只开放 `cacheDir/preview/` 这一棵「打开缓存」子树。
+
+  刻意只给 cache-path（内部缓存）而不给 files-path/external-path：
+  「打开」功能要分享出去的只有 [PreviewCache](com.baidupcs.rust.files.PreviewCache) 落在这里的临时成品，
+  用户正式下载的成品在自己的目录里、不该被别的 App 通过本 provider 顺手读到。
+-->
+<paths>
+    <cache-path name="preview" path="preview/" />
+    <!--
+      「导出日志」：log/LogExport 把日志打成 zip 放在 cacheDir/logs/，再由设置页以 ACTION_SEND
+      交给用户挑选的应用。只开放这一个子目录——原始日志在 filesDir/logs/，不经此 provider 暴露；
+      这里能被读到的是用户刚主动导出、只含已脱敏内容的包。
+    -->
+    <cache-path name="logs" path="logs/" />
+</paths>

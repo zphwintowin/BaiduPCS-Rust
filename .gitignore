@@ -1,5 +1,7 @@
 # Rust
 /backend/target/
+/core-recycle-android/target/
+/classes.jar
 **/*.rs.bk
 *.pdb
 .pids/

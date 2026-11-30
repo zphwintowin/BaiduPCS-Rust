@@ -1,0 +1,2 @@
+# cargo-ndk 交叉编译产物（libbaidupcs_core.so 由 android/ 工程 jniLibs 侧管理）
+target/

@@ -1,0 +1,13 @@
+# Gradle / AGP 构建产物
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+captures/
+.DS_Store
+
+# Rust 核心交叉编译产物（由 core-android/README 的 cargo-ndk 命令再生）
+app/src/main/jniLibs/**/*.so

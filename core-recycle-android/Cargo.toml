@@ -1,0 +1,17 @@
+[package]
+name = "baidupcs-recycle-android"
+version = "0.1.0"
+edition = "2021"
+description = "Android UniFFI bridge for Baidu Netdisk recycle-bin operations"
+
+[lib]
+name = "baidupcs_recycle"
+crate-type = ["cdylib"]
+
+[workspace]
+
+[dependencies]
+baidu-netdisk-rust = { path = "../backend" }
+uniffi = "0.32"
+thiserror = "1.0"
+tokio = { version = "1", features = ["rt-multi-thread"] }

@@ -1,0 +1,46 @@
+# BaiduPCS-Rust 核心层的 Android 绑定 crate（UniFFI）
+#
+# 编译产物：libbaidupcs_core.so（cdylib），供 android/ 工程经 jniLibs 加载。
+# 构建方式见本目录 README.md（cargo-ndk + uniffi-bindgen）。
+#
+# 独立工程（自带 [workspace]），不加入 backend/decrypt-cli 的构建路径，
+# 避免影响现有 CI 与 Docker 发布。
+
+[package]
+name = "baidupcs-core-android"
+version = "0.1.0"
+edition = "2021"
+description = "BaiduPCS-Rust core wrapped for Android via UniFFI (verify_login + list_files slice)"
+
+[lib]
+name = "baidupcs_core"
+crate-type = ["cdylib"]
+
+# 独立 workspace，与 backend/Cargo.lock 互不干扰
+[workspace]
+
+[dependencies]
+baidu-netdisk-rust = { path = "../backend" }
+uniffi = "0.32"
+# 边下边播的区间读直接用 reqwest（靠它的连接池复用 keep-alive）：与 backend 是同一个 crate 实例，
+# feature 取并集，不会多打一套 TLS 栈进 .so
+reqwest = { version = "0.11", default-features = false, features = ["stream", "rustls-tls"] }
+# sync：download_file 直接引用 tokio::sync::{Mutex, Semaphore} 构造 DownloadTask 与并发分片信号量
+# time：download_file 的进度轮询用 tokio::time::{sleep, interval}（约每 500ms 读一次共享任务态）
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "fs"] }
+# CancellationToken（tokio_util::sync）在 0.7 里是无条件模块，不需额外 feature
+tokio-util = "0.7"
+anyhow = "1.0"
+thiserror = "1.0"
+# 上传续传会话落盘（{resume_id}.upload.json）：derive 序列化 UploadSession + JSON 编解码
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+# 移动端 so 体积敏感：瘦身（代价：panic 不可回溯，调试期用 debug 构建即可）
+opt-level = "s"
+lto = "thin"
+# strip 必须关闭才能生成绑定：UniFFI 元数据是 .symtab 里的 UNIFFI_META_* 符号，
+# goblin 只读 .symtab 不读 .dynsym（见 core-android/README.md）
+strip = false
+panic = "abort"

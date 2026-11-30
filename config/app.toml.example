@@ -15,14 +15,42 @@ cors_origins = ["*"]
 # 默认下载目录
 download_dir = "downloads"
 
-# 并发下载分片数（建议: 4-16）
-concurrent_chunks = 8
+# 全局最大下载线程数（多账号按 VIP 权重在账号间分配）
+# 注意：这一项没有代码默认值，必须在文件里给出
+max_global_threads = 10
+
+# 最大同时下载文件数
+max_concurrent_tasks = 2
 
 # 每个分片的大小（单位: MB，建议: 5-20）
 chunk_size_mb = 10
 
 # 下载失败后的最大重试次数
 max_retries = 3
+
+# 每次下载是否询问保存位置
+ask_each_time = true
+
+[upload]
+# 全局最大上传线程数（默认 10）
+max_global_threads = 10
+
+# 上传分片大小（单位: MB；百度网盘上传分片最小 4MB，默认 4）
+chunk_size_mb = 4
+
+# 最大同时上传文件数（默认 5）
+max_concurrent_tasks = 5
+
+# 上传失败后的最大重试次数（默认 3）
+max_retries = 3
+
+# 是否跳过隐藏文件（默认 false）
+skip_hidden_files = false
+
+# 其余段（transfer / filesystem / persistence / log / autobackup / web_auth /
+# share_direct_download / network / scan / conflict_strategy /
+# multi_account_budget / multi_account_vip_recommended / share_sync / ui）
+# 都可以整段省略，省略时用代码里的默认值。字段清单见 backend/src/config/mod.rs。
 
 
 [filesystem]

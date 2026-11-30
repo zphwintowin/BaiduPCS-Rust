@@ -1,0 +1,11 @@
+<resources>
+    <!-- Miuix light palette mirrored for legacy Android Views during the Compose migration. -->
+    <color name="miuix_primary">#FF3482FF</color>
+    <color name="miuix_primary_container">#FFEAF2FF</color>
+    <color name="miuix_on_surface">#FF000000</color>
+    <color name="miuix_on_surface_secondary">#CC000000</color>
+    <color name="miuix_surface">#FFF7F7F7</color>
+    <color name="miuix_background">#FFFFFFFF</color>
+    <color name="miuix_outline">#FFD9D9D9</color>
+    <color name="miuix_ripple">#263482FF</color>
+</resources>

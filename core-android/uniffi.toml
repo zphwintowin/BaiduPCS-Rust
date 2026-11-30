@@ -1,0 +1,8 @@
+# UniFFI crate 级配置（bindgen 按 crate root 自动合并，勿用 --config 传入——
+# 0.32 的 --config 是全局配置入口，只认 [defaults]/[crates.<name>]/[crate-roots]）
+
+[bindings.kotlin]
+package_name = "com.baidupcs.rust.core"
+android = false
+# 说明：android=true 会走 JNA Android 加载器；我们用 jniLibs + 标准
+# System.loadLibrary（cdylib 打进 APK 后由 LD 直接解析），故保持 false。

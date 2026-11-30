@@ -41,6 +41,16 @@ pub struct FileItem {
     pub local_mtime: i64,
 }
 
+/// 回收站中的文件或目录。回收站使用临时 fs_id 进行恢复，path 表示原路径。
+#[derive(Debug, Clone)]
+pub struct RecycleBinItem {
+    pub fs_id: u64,
+    pub path: String,
+    pub server_filename: String,
+    pub size: u64,
+    pub isdir: i32,
+}
+
 impl FileItem {
     /// 是否是目录
     pub fn is_directory(&self) -> bool {

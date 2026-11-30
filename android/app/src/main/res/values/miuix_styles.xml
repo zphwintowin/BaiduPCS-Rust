@@ -1,0 +1,39 @@
+<resources>
+    <!-- App-wide compatibility theme. Miuix Compose remains the component source of truth. -->
+    <style name="Theme.BaiduPCS" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">@color/miuix_primary</item>
+        <item name="android:colorControlActivated">@color/miuix_primary</item>
+        <item name="android:windowBackground">@color/miuix_background</item>
+        <item name="android:statusBarColor">@color/miuix_background</item>
+        <item name="android:navigationBarColor">@color/miuix_background</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:buttonStyle">@style/Widget.BaiduPCS.Button</item>
+        <item name="android:editTextStyle">@style/Widget.BaiduPCS.EditText</item>
+        <item name="android:alertDialogTheme">@style/Theme.BaiduPCS.Dialog</item>
+    </style>
+
+    <style name="Widget.BaiduPCS.Button" parent="@android:style/Widget.Material.Button">
+        <item name="android:background">@drawable/miuix_legacy_button</item>
+        <item name="android:textColor">@color/miuix_primary</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:minHeight">40dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:elevation">0dp</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+
+    <style name="Widget.BaiduPCS.EditText" parent="@android:style/Widget.Material.EditText">
+        <item name="android:textColor">@color/miuix_on_surface</item>
+        <item name="android:textColorHint">@color/miuix_on_surface_secondary</item>
+        <item name="android:colorAccent">@color/miuix_primary</item>
+    </style>
+
+    <style name="Theme.BaiduPCS.Dialog" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">@color/miuix_primary</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">@color/miuix_background</item>
+    </style>
+
+
+</resources>

@@ -4042,6 +4042,179 @@ impl NetdiskClient {
     // 文件删除相关 API
     // =====================================================
 
+    /// 分页列出回收站文件（`start` 为从 0 开始的偏移量）。
+    ///
+    /// 使用网页端 `/api/recycle/list`；登录态与文件管理接口一致，需要 Web `bdstoken`。
+    pub async fn list_recycle_bin(
+        &self,
+        start: u32,
+        limit: u32,
+    ) -> Result<Vec<crate::netdisk::RecycleBinItem>> {
+        let (bdstoken, cookies, pan_client) = self.recycle_bin_request_context("列出").await?;
+        let url = "https://pan.baidu.com/api/recycle/list";
+        let response = pan_client
+            .get(url)
+            .query(&[
+                ("start", start.to_string()),
+                ("num", limit.to_string()),
+                ("dir", "/".to_string()),
+                ("order", "time".to_string()),
+                ("desc", "1".to_string()),
+                ("bdstoken", bdstoken),
+                ("clienttype", "0".to_string()),
+                ("app_id", BAIDU_APP_ID.to_string()),
+                ("web", "1".to_string()),
+            ])
+            .header("Cookie", &cookies)
+            .header("User-Agent", &self.web_user_agent)
+            .header("Referer", "https://pan.baidu.com/disk/home")
+            .send()
+            .await
+            .context("获取回收站列表请求失败")?;
+        let body = Self::recycle_bin_response_body(response, "获取回收站列表").await?;
+        let entries = body
+            .get("list")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| anyhow::anyhow!("回收站响应缺少 list 字段"))?;
+        entries
+            .iter()
+            .map(|entry| {
+                let number = |key: &str| {
+                    entry.get(key).and_then(|value| {
+                        value
+                            .as_u64()
+                            .or_else(|| value.as_str().and_then(|s| s.parse::<u64>().ok()))
+                    })
+                };
+                let fs_id = number("fs_id")
+                    .ok_or_else(|| anyhow::anyhow!("回收站条目缺少有效 fs_id"))?;
+                let path = entry
+                    .get("path")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| anyhow::anyhow!("回收站条目缺少原路径"))?
+                    .to_string();
+                let server_filename = entry
+                    .get("server_filename")
+                    .or_else(|| entry.get("filename"))
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .or_else(|| path.rsplit('/').next().map(str::to_string))
+                    .unwrap_or_else(|| path.clone());
+                let isdir = number("isdir").unwrap_or(0) as i32;
+                Ok(crate::netdisk::RecycleBinItem {
+                    fs_id,
+                    path,
+                    server_filename,
+                    size: number("size").unwrap_or(0),
+                    isdir,
+                })
+            })
+            .collect()
+    }
+
+    /// 将一个回收站条目恢复到其原路径。恢复接口按临时 fs_id 操作。
+    pub async fn restore_recycle_bin(&self, fs_id: u64) -> Result<()> {
+        self.recycle_bin_action("restore", &[fs_id]).await
+    }
+
+    /// Permanently delete one or more recycle-bin entries.
+    pub async fn delete_recycle_bin(&self, fs_ids: &[u64]) -> Result<()> {
+        if fs_ids.is_empty() {
+            anyhow::bail!("回收站条目不能为空");
+        }
+        self.recycle_bin_action("delete", fs_ids).await
+    }
+
+    /// Permanently clear the recycle bin.
+    pub async fn clear_recycle_bin(&self) -> Result<()> {
+        self.recycle_bin_action("clear", &[]).await
+    }
+
+    async fn recycle_bin_action(&self, action: &str, fs_ids: &[u64]) -> Result<()> {
+        if fs_ids.iter().any(|id| *id == 0) {
+            anyhow::bail!("回收站条目 fs_id 无效");
+        }
+        let (operation, token_action) = match action {
+            "restore" => ("恢复回收站文件", "恢复"),
+            "delete" => ("永久删除回收站文件", "删除"),
+            "clear" => ("清空回收站", "清空"),
+            _ => anyhow::bail!("无效的回收站操作"),
+        };
+        let (bdstoken, cookies, pan_client) =
+            self.recycle_bin_request_context(token_action).await?;
+        let url = format!("https://pan.baidu.com/api/recycle/{action}");
+        let fidlist = serde_json::to_string(fs_ids)?;
+        let mut request = pan_client
+            .post(url)
+            .query(&[
+                ("bdstoken", bdstoken),
+                ("clienttype", "0".to_string()),
+                ("app_id", BAIDU_APP_ID.to_string()),
+                ("web", "1".to_string()),
+            ])
+            .header("Cookie", &cookies)
+            .header("User-Agent", &self.web_user_agent)
+            .header("Referer", "https://pan.baidu.com/disk/home");
+        if action != "clear" {
+            request = request.form(&[("fidlist", fidlist)]);
+        }
+        let response = request
+            .send()
+            .await
+            .with_context(|| format!("{}请求失败", operation))?;
+        Self::recycle_bin_response_body(response, operation).await?;
+        Ok(())
+    }
+
+    async fn recycle_bin_request_context(
+        &self,
+        token_action: &str,
+    ) -> Result<(String, String, Client)> {
+        let bdstoken = {
+            let token_guard = self.bdstoken.lock().await;
+            token_guard
+                .as_ref()
+                .filter(|token| !token.is_empty())
+                .cloned()
+                .ok_or_else(|| {
+                    anyhow::anyhow!("bdstoken 尚未获取，无法{}回收站", token_action)
+                })?
+        };
+        let cookies = self.collect_all_baidu_cookies().await?;
+        let client = self.build_temp_client_with_proxy()?;
+        Ok((bdstoken, cookies, client))
+    }
+
+    async fn recycle_bin_response_body(
+        response: reqwest::Response,
+        operation: &str,
+    ) -> Result<Value> {
+        let status = response.status();
+        let body: Value = response
+            .json()
+            .await
+            .with_context(|| format!("解析{}响应失败", operation))?;
+        if !status.is_success() {
+            anyhow::bail!("{}失败：HTTP {}", operation, status.as_u16());
+        }
+        let errno = body
+            .get("errno")
+            .and_then(Value::as_i64)
+            .unwrap_or(-1);
+        if errno != 0 {
+            let message = body
+                .get("errmsg")
+                .or_else(|| body.get("err_msg"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("百度接口未返回错误说明");
+            anyhow::bail!("API error {}: {}", errno, message);
+        }
+        Ok(body)
+    }
+
     /// 删除网盘文件/文件夹
     ///
     /// # 参数

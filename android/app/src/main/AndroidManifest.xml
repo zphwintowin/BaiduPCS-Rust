@@ -1,0 +1,213 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+
+    <!--
+      「百度网盘官方下载方式」可选开启时才用：让引擎直写用户自选目录，避免下载期间中转拷贝占用翻倍。
+      默认关（走 SAF 分区存储中转拷贝，无需此权限）；仅当用户在设置里主动打开该开关并去系统页授权后才生效。
+      属敏感权限，Play 商店审核严格；本 App 作为可选高级项提供，用户不开即不触发。
+    -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+
+    <!--
+      前台下载/上传服务：让传输在退后台/灭屏时照常推进（见 download/DownloadService、upload/UploadService）。
+      - FOREGROUND_SERVICE：前台服务基权限；
+      - FOREGROUND_SERVICE_DATA_SYNC：Android 14(targetSdk34+) 起，前台服务必须声明类型并配对应权限，
+        用户主动发起的文件下载/上传按谷歌推荐归入 dataSync 档；
+      - POST_NOTIFICATIONS：Android 13+ 显示下载/上传进度与备份结果通知所需；未授予时服务仍以前台优先级运行，仅通知不显示。
+        该权限在用户发起动作时运行时申请（下载/上传/转存/备份保存·立即备份），不在启动时索要，统一走 ui/BackgroundPower。
+    -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!--
+      相册自动备份：读取本机相册（照片/视频）以扫描待备份项、并经 MediaStore content URI 上传。
+      - Android 13(API33+) 起按媒体分项授权 READ_MEDIA_IMAGES/VIDEO；低版本用 READ_EXTERNAL_STORAGE(maxSdk32)。
+      - 均为运行时危险权限，由 BackupActivity 首次进入/新增配置时申请；不申请 MANAGE_EXTERNAL_STORAGE 之外的侵入式存储权限。
+    -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+
+    <!--
+      分享订阅 / 相册自动备份「后台及时运行」可选开启时才用：向系统申请忽略电池优化（Doze 白名单），
+      降低周期检查/周期备份被延迟的幅度。两页共用 ui/BackgroundPower + BatteryOptimizationRow，
+      入口由用户主动点击（先弹本应用专属的授权弹窗，失败退整机列表页）。
+      属系统标准豁免、由用户在系统页主动授权，不引入前台常驻/自启动保活；不开也能用（仅提醒可能延迟）。
+    -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <!--
+      自定义 Application：只做两件事——初始化落盘日志（log/Logger）与安装全局崩溃钩子
+      （log/CrashHandler）。日志默认只记报错、写前脱敏，详见 docs/logging.md。
+    -->
+    <application
+        android:name=".PcsApp"
+        android:allowBackup="false"
+        android:label="BaiduPCS"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.BaiduPCS"
+        android:usesCleartextTraffic="false">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- WebView 登录页：仅应用内部启动，不对外导出 -->
+        <activity
+            android:name=".login.LoginActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- 系统设置页（配置管理）：仅应用内部启动，不对外导出 -->
+        <activity
+            android:name=".settings.SettingsActivity"
+            android:exported="false"
+            android:label="系统设置" />
+
+        <!-- 加密管理页：仅应用内部启动（主密钥生成/导入导出 + 文件名映射导入导出） -->
+        <activity
+            android:name=".settings.EncryptionActivity"
+            android:exported="false"
+            android:label="加密管理" />
+
+        <!-- 网盘文件浏览页：仅应用内部启动；configChanges 避免旋转屏幕重建列表 -->
+        <activity
+            android:name=".files.FilesActivity"
+            android:exported="false"
+            android:label="网盘文件"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <activity android:name=".files.QrScanActivity" android:exported="false" android:label="扫一扫" />
+
+        <!-- 视频边下边播页：仅应用内部启动（大视频不落盘，Range 直读直链）；
+             configChanges 避免旋转后 MediaPlayer 与 Surface 重建导致中断 -->
+        <activity
+            android:name=".files.StreamVideoActivity"
+            android:exported="false"
+            android:label="视频预览"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- 离线下载（云添加）页：仅应用内部启动（粘贴链接→百度云端拉取存进网盘 + 任务列表轮询/取消/删除/清空） -->
+        <activity
+            android:name=".clouddl.CloudDlActivity"
+            android:exported="false"
+            android:label="离线下载"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- 下载记录列表页：仅应用内部启动（续传/删除/清理的集中管理入口）；singleTop 让通知点击回栈顶时走 onNewIntent 自动续传不重建 -->
+        <activity
+            android:name=".download.DownloadListActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:label="下载列表"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- 独立四页签传输中心；现有下载/上传管理页保持原样并存 -->
+        <activity
+            android:name=".transfer.TransferCenterActivity"
+            android:exported="false"
+            android:label="传输中心"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- 分享管理页：仅应用内部启动（列出我创建的分享 / 复制链接 / 查看提取码 / 取消分享）；configChanges 避免旋转重建列表态 -->
+        <activity
+            android:name=".share.ShareManageActivity"
+            android:exported="false"
+            android:label="分享管理"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- 分享订阅页：仅应用内部启动（订阅分享链接→周期检查新增并通知；configChanges 避免旋转重建列表态） -->
+        <activity
+            android:name=".share.ShareSubscriptionActivity"
+            android:exported="false"
+            android:label="分享订阅"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- 分享同步页：仅应用内部启动（上下两棵树：索引里的旧文件 / 订阅当前内容，手动勾选后同步或删除） -->
+        <activity
+            android:name=".share.ShareSyncActivity"
+            android:exported="false"
+            android:label="分享同步"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- 回收站：分页查看已删除网盘项目并恢复到原位置 -->
+        <activity
+            android:name=".files.RecycleBinActivity"
+            android:exported="false"
+            android:label="回收站"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- 相册自动备份页：仅应用内部启动（配置增删改 + 启用开关 + 台账状态；媒体源实时观察 + 周期兜底） -->
+        <activity
+            android:name=".backup.BackupActivity"
+            android:exported="false"
+            android:label="相册自动备份"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- 数据备份与恢复页：仅应用内部启动（目标三选一/迁移/立即备份/恢复/删除） -->
+        <activity
+            android:name=".settings.ArchiveActivity"
+            android:exported="false"
+            android:label="数据备份与恢复"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- 多账号管理页：仅应用内部启动（列出已登录账号 / 切换活跃 / 移除 / 添加）；configChanges 避免旋转重建列表态 -->
+        <activity
+            android:name=".account.AccountActivity"
+            android:exported="false"
+            android:label="账号管理"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!--
+          「打开」功能的 FileProvider：把 cacheDir/preview/ 下的临时成品以临时可读的
+          `content://…` URI 交给系统查看器（图片/PDF/文本等）。
+
+          三个要点：
+          - exported=false：不接受外部 App 主动查询，只由本 App 发 URI + 临时授权；
+          - grantUriPermissions=true：URI 权限按次授予，查看器读完后自动失效；
+          - meta-data 指向 res/xml/preview_paths.xml，把可发 URI 的范围严格限死在 `cacheDir/preview/`，
+            用户正式下载的成品不在白名单内，不会因为本 provider 变成可被别家 App 读取的通道。
+        -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/preview_paths" />
+        </provider>
+
+        <!-- 下载前台服务：仅应用内部启动；类型 dataSync 与 FOREGROUND_SERVICE_DATA_SYNC 权限配套 -->
+        <service
+            android:name=".download.DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- 上传记录列表页：仅应用内部启动（重新上传/删除的集中管理入口）；singleTop 让通知点击回栈顶时走 onNewIntent 自动续传不重建 -->
+        <activity
+            android:name=".upload.UploadListActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:label="上传列表"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- 上传前台服务：仅应用内部启动；类型 dataSync 与 FOREGROUND_SERVICE_DATA_SYNC 权限配套 -->
+        <service
+            android:name=".upload.UploadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+    </application>
+
+</manifest>
