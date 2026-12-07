@@ -1142,6 +1142,10 @@ data class RecycleEntry (
     var `size`: kotlin.Long
     , 
     var `isDir`: kotlin.Boolean
+    , 
+    var `deleteTime`: kotlin.Long?
+    , 
+    var `remainingDays`: kotlin.Long?
     
 ){
     
@@ -1163,6 +1167,8 @@ public object FfiConverterTypeRecycleEntry: FfiConverterRustBuffer<RecycleEntry>
             FfiConverterString.read(buf),
             FfiConverterLong.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalLong.read(buf),
+            FfiConverterOptionalLong.read(buf),
         )
     }
 
@@ -1171,7 +1177,9 @@ public object FfiConverterTypeRecycleEntry: FfiConverterRustBuffer<RecycleEntry>
             FfiConverterString.allocationSize(value.`path`) +
             FfiConverterString.allocationSize(value.`filename`) +
             FfiConverterLong.allocationSize(value.`size`) +
-            FfiConverterBoolean.allocationSize(value.`isDir`)
+            FfiConverterBoolean.allocationSize(value.`isDir`) +
+            FfiConverterOptionalLong.allocationSize(value.`deleteTime`) +
+            FfiConverterOptionalLong.allocationSize(value.`remainingDays`)
     )
 
     override fun write(value: RecycleEntry, buf: ByteBuffer) {
@@ -1180,6 +1188,8 @@ public object FfiConverterTypeRecycleEntry: FfiConverterRustBuffer<RecycleEntry>
             FfiConverterString.write(value.`filename`, buf)
             FfiConverterLong.write(value.`size`, buf)
             FfiConverterBoolean.write(value.`isDir`, buf)
+            FfiConverterOptionalLong.write(value.`deleteTime`, buf)
+            FfiConverterOptionalLong.write(value.`remainingDays`, buf)
     }
 }
 
@@ -1306,6 +1316,38 @@ public object FfiConverterTypeRecycleError : FfiConverterRustBuffer<RecycleExcep
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
     }
 
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalLong: FfiConverterRustBuffer<kotlin.Long?> {
+    override fun read(buf: ByteBuffer): kotlin.Long? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterLong.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Long?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterLong.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Long?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterLong.write(value, buf)
+        }
+    }
 }
 
 

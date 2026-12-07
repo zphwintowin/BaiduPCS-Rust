@@ -1,6 +1,47 @@
 package com.baidupcs.rust.files
 
 import android.os.Bundle
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
+import kotlin.math.abs
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,14 +72,20 @@ import com.baidupcs.rust.ui.PcsConfirmDialog
 import com.baidupcs.rust.ui.PcsMiuixTheme
 import com.baidupcs.rust.ui.PullRefreshComposeView
 import com.baidupcs.rust.ui.humanSize
+import com.baidupcs.rust.ui.formatEpochSec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Delete
+import top.yukonga.miuix.kmp.icon.extended.Undo
+import top.yukonga.miuix.kmp.icon.extended.SelectAll
 
 /** Miuix recycle bin page with paged loading, single/bulk restore and permanent deletion. */
 class RecycleBinActivity : BaseActivity() {
@@ -46,6 +93,8 @@ class RecycleBinActivity : BaseActivity() {
     private lateinit var refreshHost: PullRefreshComposeView
     private val entries = mutableStateListOf<RecycleEntry>()
     private var selected by mutableStateOf<Set<Long>>(emptySet())
+    private var selectMode by mutableStateOf(false)
+    private var swipingRow by mutableStateOf(false)
     private var status by mutableStateOf("")
     private var refreshing by mutableStateOf(false)
     private var nextStart = 0
@@ -68,27 +117,32 @@ class RecycleBinActivity : BaseActivity() {
 
     @Composable
     private fun RecycleBinPage() {
-        SideEffect { refreshHost.isRefreshing = refreshing }
-        Column(
-            Modifier.fillMaxSize().nestedScroll(rememberNestedScrollInteropConnection()).padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text("回收站")
-            Text(status)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton("全选", {
-                    selected = if (selected.size == entries.size) emptySet() else entries.mapTo(LinkedHashSet()) { it.fsId }
-                })
-                TextButton("恢复所选", { confirmBulkRestore() })
-                TextButton("删除所选", { confirmBulkDelete() })
-                TextButton("全部清除", { confirmClear() })
+        val listState = rememberLazyListState()
+        SideEffect {
+            refreshHost.isRefreshing = refreshing
+            refreshHost.isEnabled = !selectMode
+            refreshHost.setOnChildScrollUpCallback { _, _ ->
+                listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
             }
-            if (entries.isEmpty()) {
-                Text(if (loading) "正在加载回收站…" else "回收站为空", Modifier.padding(16.dp))
-            } else {
-                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(entries, key = { it.fsId }) { entry -> RecycleCard(entry) }
+        }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().nestedScroll(rememberNestedScrollInteropConnection()).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("回收站")
+                }
+                if (status.isNotBlank() && (entries.isEmpty() || status.contains("失败") || status.contains("无法"))) Text(status)
+                if (entries.isEmpty()) Text(if (loading) "正在加载回收站…" else "回收站为空", Modifier.padding(16.dp))
+                else LazyColumn(Modifier.weight(1f), state = listState, userScrollEnabled = !swipingRow) {
+                    items(entries, key = { it.fsId }) { entry -> RecycleCard(entry, listState) }
                     if (hasMore) item { TextButton("加载更多", { loadPage() }, modifier = Modifier.fillMaxWidth()) }
+                    if (selectMode) item { androidx.compose.foundation.layout.Spacer(Modifier.size(70.dp)) }
+                }
+            }
+            if (selectMode) {
+                Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).width(maxWidth * 0.30f + 128.dp).height(56.dp).shadow(8.dp, RoundedCornerShape(32.dp)).background(Color(0xFFFAFAFA), RoundedCornerShape(32.dp)), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    SelectionAction(MiuixIcons.Delete, "永久删除") { confirmBulkDelete() }
+                    SelectionAction(MiuixIcons.Undo, "还原") { confirmBulkRestore() }
+                    SelectionAction(MiuixIcons.SelectAll, "全选") { selected = if (selected.size == entries.size) emptySet() else entries.mapTo(LinkedHashSet()) { it.fsId } }
                 }
             }
         }
@@ -113,40 +167,116 @@ class RecycleBinActivity : BaseActivity() {
     }
 
     @Composable
-    private fun RecycleCard(entry: RecycleEntry) {
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text((if (entry.isDir) "📁 " else "📄 ") + entry.filename)
-                        Text(entry.path)
-                        Text(if (entry.isDir) "文件夹" else humanSize(entry.size))
-                    }
-                    Checkbox(
-                        state = if (entry.fsId in selected) ToggleableState.On else ToggleableState.Off,
-                        onClick = {
-                            val checked = entry.fsId !in selected
-                            selected = if (checked) selected + entry.fsId else selected - entry.fsId
-                        },
-                    )
+    private fun SelectionAction(icon: ImageVector, label: String, action: () -> Unit) {
+        Column(Modifier.size(56.dp).clickable(onClick = action).semantics { contentDescription = label }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Image(rememberVectorPainter(icon), contentDescription = null, modifier = Modifier.size(24.dp), colorFilter = ColorFilter.tint(Color(0xFF333333)))
+            Text(label, fontSize = 10.sp, color = Color(0xFF666666), maxLines = 1)
+        }
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Composable
+    private fun RecycleCard(entry: RecycleEntry, listState: LazyListState) {
+        var offset by remember(entry.fsId) { mutableFloatStateOf(0f) }
+        val scope = rememberCoroutineScope()
+        var animation by remember(entry.fsId) { mutableStateOf<Job?>(null) }
+        val density = LocalDensity.current
+        val maxOffset = with(density) { 76.dp.toPx() }
+        LaunchedEffect(selectMode) { if (selectMode) offset = 0f }
+        Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)) {
+            if (offset < 0f && !selectMode) Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
+                Box(Modifier.width(76.dp).fillMaxHeight().clickable { offset = 0f; confirmRestore(entry) }, contentAlignment = Alignment.Center) {
+                    Text("恢复", color = Color(0xFF386BDB))
                 }
-                TextButton("恢复", { confirmRestore(entry) })
+            }
+            Card(Modifier.fillMaxWidth().offset { IntOffset(offset.roundToInt(), 0) }
+                .pointerInput(selectMode, maxOffset) {
+                    if (!selectMode) awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var lastPosition = down.position
+                        var horizontal = false
+                        try {
+                            while (true) {
+                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                val dx = change.position.x - down.position.x
+                                val dy = change.position.y - down.position.y
+                                if (!horizontal) {
+                                    if (change.isConsumed || (abs(dy) > viewConfiguration.touchSlop && abs(dy) * 1.5f >= abs(dx))) break
+                                    if (abs(dx) > viewConfiguration.touchSlop * 2 && abs(dx) > abs(dy) * 1.5f) {
+                                        horizontal = true
+                                        animation?.cancel()
+                                        swipingRow = true
+                                        offset = (offset + dx).coerceIn(-maxOffset, 0f)
+                                        change.consume()
+                                    }
+                                } else {
+                                    offset = (offset + change.position.x - lastPosition.x).coerceIn(-maxOffset, 0f)
+                                    change.consume()
+                                }
+                                lastPosition = change.position
+                            }
+                        } finally {
+                            if (horizontal) {
+                                swipingRow = false
+                                val target = if (offset < -maxOffset / 4) -maxOffset else 0f
+                                animation = scope.launch { animate(offset, target, animationSpec = tween(240)) { value, _ -> offset = value } }
+                            }
+                        }
+                    }
+                }.combinedClickable(
+                    onClick = { if (selectMode) toggleSelected(entry.fsId) else if (offset != 0f) offset = 0f },
+                    onLongClick = { if (!selectMode) { selectMode = true; selected = setOf(entry.fsId) } },
+                )) {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(if (entry.isDir) "📁" else "📄", Modifier.size(36.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(entry.filename, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("删除时间：${entry.deleteTime?.let(::formatEpochSec) ?: "未知"}", fontSize = 12.sp, color = Color.Gray)
+                    }
+                    Text(entry.remainingDays?.let { "剩余${it}天" } ?: "到期时间未知", fontSize = 12.sp, color = Color.Gray)
+                    if (selectMode) {
+                        var pointerY by remember(entry.fsId) { mutableFloatStateOf(0f) }
+                        Box(Modifier.width(56.dp).fillMaxHeight().pointerInput(entry.fsId, listState) {
+                            detectDragGestures(
+                                onDragStart = { position ->
+                                    pointerY = (listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == entry.fsId }?.offset ?: 0) + position.y
+                                    selected = selected + entry.fsId
+                                },
+                                onDrag = { change, drag ->
+                                    pointerY += drag.y
+                                    val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { pointerY >= it.offset && pointerY < it.offset + it.size }
+                                    val id = item?.key as? Long
+                                    if (id != null) selected = selected + id
+                                    change.consume()
+                                },
+                            )
+                        }, contentAlignment = Alignment.Center) {
+                            Checkbox(state = if (entry.fsId in selected) ToggleableState.On else ToggleableState.Off, onClick = { toggleSelected(entry.fsId) }, modifier = Modifier.size(28.dp).graphicsLayer { scaleX = 0.77f; scaleY = 0.77f })
+                        }
+                    }
+                }
             }
         }
     }
 
-    private fun refresh() {
-        if (loading) return
-        entries.clear()
+    private fun toggleSelected(id: Long) { selected = if (id in selected) selected - id else selected + id }
+
+    override fun onSystemBack(): Boolean {
+        if (!selectMode) return false
+        selectMode = false
         selected = emptySet()
-        nextStart = 0
-        hasMore = true
-        refreshing = true
-        loadPage()
+        return true
     }
 
-    private fun loadPage() {
-        if (loading || !hasMore) return
+    private fun refresh() {
+        if (loading) return
+        refreshing = true
+        loadPage(replaceFirstPage = true)
+    }
+
+    private fun loadPage(replaceFirstPage: Boolean = false) {
+        if (loading || (!replaceFirstPage && !hasMore)) return
         val store = CredentialsStore(this)
         val raw = store.load()
         if (raw == null) {
@@ -155,12 +285,18 @@ class RecycleBinActivity : BaseActivity() {
             return
         }
         loading = true
-        status = if (entries.isEmpty()) "正在加载回收站…" else "正在加载更多…"
+        if (entries.isEmpty()) status = "正在加载回收站…"
         pageScope.launch {
             try {
                 val page = withContext(Dispatchers.IO) {
                     val cred = CoreBridge.ensureUid(raw, store)
-                    RecycleBinCoreBridge.list(cred, nextStart, PAGE_SIZE)
+                    RecycleBinCoreBridge.list(cred, if (replaceFirstPage) 0 else nextStart, PAGE_SIZE)
+                }
+                if (replaceFirstPage) {
+                    entries.clear()
+                    selected = emptySet()
+                    selectMode = false
+                    nextStart = 0
                 }
                 val known = entries.mapTo(HashSet()) { it.fsId }
                 val newEntries = page.filter { known.add(it.fsId) }

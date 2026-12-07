@@ -4109,6 +4109,8 @@ impl NetdiskClient {
                     server_filename,
                     size: number("size").unwrap_or(0),
                     isdir,
+                    delete_time: number("server_mtime").and_then(|v| i64::try_from(v).ok()).filter(|v| *v > 0),
+                    remaining_days: number("leftTime").and_then(|v| i64::try_from(v).ok()),
                 })
             })
             .collect()

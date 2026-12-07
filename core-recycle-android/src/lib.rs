@@ -34,6 +34,8 @@ pub struct RecycleEntry {
     pub filename: String,
     pub size: i64,
     pub is_dir: bool,
+    pub delete_time: Option<i64>,
+    pub remaining_days: Option<i64>,
 }
 
 fn runtime() -> &'static tokio::runtime::Runtime {
@@ -95,6 +97,8 @@ impl From<RecycleBinItem> for RecycleEntry {
             filename: item.server_filename,
             size: item.size.min(i64::MAX as u64) as i64,
             is_dir: item.isdir == 1,
+            delete_time: item.delete_time,
+            remaining_days: item.remaining_days,
         }
     }
 }

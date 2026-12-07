@@ -49,6 +49,8 @@ pub struct RecycleBinItem {
     pub server_filename: String,
     pub size: u64,
     pub isdir: i32,
+    pub delete_time: Option<i64>,
+    pub remaining_days: Option<i64>,
 }
 
 impl FileItem {
