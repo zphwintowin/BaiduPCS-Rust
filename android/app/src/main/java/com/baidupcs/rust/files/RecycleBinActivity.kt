@@ -1,6 +1,8 @@
 package com.baidupcs.rust.files
 
 import android.os.Bundle
+import android.content.Intent
+import android.util.Log
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -13,7 +15,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -67,10 +68,12 @@ import com.baidupcs.rust.core.RecycleBinCoreBridge
 import com.baidupcs.rust.data.BaiduCredentials
 import com.baidupcs.rust.data.CredentialsStore
 import com.baidupcs.rust.recycle.RecycleEntry
+import com.baidupcs.rust.recycle.RecycleBinPageCache
 import com.baidupcs.rust.ui.BaseActivity
 import com.baidupcs.rust.ui.PcsConfirmDialog
 import com.baidupcs.rust.ui.PcsMiuixTheme
 import com.baidupcs.rust.ui.PullRefreshComposeView
+import com.baidupcs.rust.ui.BottomNavigation
 import com.baidupcs.rust.ui.humanSize
 import com.baidupcs.rust.ui.formatEpochSec
 import kotlinx.coroutines.Dispatchers
@@ -94,7 +97,6 @@ class RecycleBinActivity : BaseActivity() {
     private val entries = mutableStateListOf<RecycleEntry>()
     private var selected by mutableStateOf<Set<Long>>(emptySet())
     private var selectMode by mutableStateOf(false)
-    private var swipingRow by mutableStateOf(false)
     private var status by mutableStateOf("")
     private var refreshing by mutableStateOf(false)
     private var nextStart = 0
@@ -112,7 +114,22 @@ class RecycleBinActivity : BaseActivity() {
             setComposeContent { PcsMiuixTheme { RecycleBinPage() } }
         }
         setContentView(refreshHost)
-        refresh()
+        val cached = CredentialsStore(this).load()?.let(RecycleBinPageCache::peek)
+        if (cached != null) {
+            entries.addAll(cached)
+            nextStart = cached.size
+            hasMore = cached.size == PAGE_SIZE
+        } else {
+            refresh()
+        }
+        if (intent.getBooleanExtra(BottomNavigation.EXTRA_WARM_PAGE, false)) {
+            window.decorView.post {
+                if (!isFinishing && !isDestroyed) {
+                    startActivity(Intent(this, com.baidupcs.rust.share.ShareManageActivity::class.java)
+                        .putExtra(BottomNavigation.EXTRA_WARM_PAGE, true))
+                }
+            }
+        }
     }
 
     @Composable
@@ -130,9 +147,9 @@ class RecycleBinActivity : BaseActivity() {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("回收站")
                 }
-                if (status.isNotBlank() && (entries.isEmpty() || status.contains("失败") || status.contains("无法"))) Text(status)
-                if (entries.isEmpty()) Text(if (loading) "正在加载回收站…" else "回收站为空", Modifier.padding(16.dp))
-                else LazyColumn(Modifier.weight(1f), state = listState, userScrollEnabled = !swipingRow) {
+                if (status.isNotBlank() && entries.isNotEmpty()) Text(status)
+                if (entries.isEmpty() && !loading) Text(if (status.isNotBlank()) status else "回收站为空", Modifier.padding(16.dp))
+                else LazyColumn(Modifier.weight(1f), state = listState) {
                     items(entries, key = { it.fsId }) { entry -> RecycleCard(entry, listState) }
                     if (hasMore) item { TextButton("加载更多", { loadPage() }, modifier = Modifier.fillMaxWidth()) }
                     if (selectMode) item { androidx.compose.foundation.layout.Spacer(Modifier.size(70.dp)) }
@@ -184,7 +201,7 @@ class RecycleBinActivity : BaseActivity() {
         val maxOffset = with(density) { 76.dp.toPx() }
         LaunchedEffect(selectMode) { if (selectMode) offset = 0f }
         Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)) {
-            if (offset < 0f && !selectMode) Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
+            if (!selectMode) Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
                 Box(Modifier.width(76.dp).fillMaxHeight().clickable { offset = 0f; confirmRestore(entry) }, contentAlignment = Alignment.Center) {
                     Text("恢复", color = Color(0xFF386BDB))
                 }
@@ -206,7 +223,6 @@ class RecycleBinActivity : BaseActivity() {
                                     if (abs(dx) > viewConfiguration.touchSlop * 2 && abs(dx) > abs(dy) * 1.5f) {
                                         horizontal = true
                                         animation?.cancel()
-                                        swipingRow = true
                                         offset = (offset + dx).coerceIn(-maxOffset, 0f)
                                         change.consume()
                                     }
@@ -218,7 +234,6 @@ class RecycleBinActivity : BaseActivity() {
                             }
                         } finally {
                             if (horizontal) {
-                                swipingRow = false
                                 val target = if (offset < -maxOffset / 4) -maxOffset else 0f
                                 animation = scope.launch { animate(offset, target, animationSpec = tween(240)) { value, _ -> offset = value } }
                             }
@@ -228,7 +243,7 @@ class RecycleBinActivity : BaseActivity() {
                     onClick = { if (selectMode) toggleSelected(entry.fsId) else if (offset != 0f) offset = 0f },
                     onLongClick = { if (!selectMode) { selectMode = true; selected = setOf(entry.fsId) } },
                 )) {
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(if (entry.isDir) "📁" else "📄", Modifier.size(36.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(entry.filename, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -237,7 +252,7 @@ class RecycleBinActivity : BaseActivity() {
                     Text(entry.remainingDays?.let { "剩余${it}天" } ?: "到期时间未知", fontSize = 12.sp, color = Color.Gray)
                     if (selectMode) {
                         var pointerY by remember(entry.fsId) { mutableFloatStateOf(0f) }
-                        Box(Modifier.width(56.dp).fillMaxHeight().pointerInput(entry.fsId, listState) {
+                        Box(Modifier.width(56.dp).height(54.dp).pointerInput(entry.fsId, listState) {
                             detectDragGestures(
                                 onDragStart = { position ->
                                     pointerY = (listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == entry.fsId }?.offset ?: 0) + position.y
@@ -270,7 +285,16 @@ class RecycleBinActivity : BaseActivity() {
     }
 
     private fun refresh() {
-        if (loading) return
+        if (loading) {
+            // SwipeRefreshLayout starts its spinner before invoking onRefresh. If another
+            // request is already in flight, this refresh is ignored, so stop that spinner
+            // explicitly instead of leaving the view stuck in its optimistic state.
+            refreshing = false
+            refreshHost.isRefreshing = false
+            Log.i(TAG, "refresh ignored: request already loading")
+            return
+        }
+        Log.i(TAG, "refresh started")
         refreshing = true
         loadPage(replaceFirstPage = true)
     }
@@ -285,13 +309,15 @@ class RecycleBinActivity : BaseActivity() {
             return
         }
         loading = true
-        if (entries.isEmpty()) status = "正在加载回收站…"
+        val requestStartedAt = android.os.SystemClock.elapsedRealtime()
+        Log.i(TAG, "list request started: start=${if (replaceFirstPage) 0 else nextStart}, limit=$PAGE_SIZE")
         pageScope.launch {
             try {
                 val page = withContext(Dispatchers.IO) {
                     val cred = CoreBridge.ensureUid(raw, store)
                     RecycleBinCoreBridge.list(cred, if (replaceFirstPage) 0 else nextStart, PAGE_SIZE)
                 }
+                Log.i(TAG, "list request completed: received=${page.size}, elapsedMs=${android.os.SystemClock.elapsedRealtime() - requestStartedAt}")
                 if (replaceFirstPage) {
                     entries.clear()
                     selected = emptySet()
@@ -303,12 +329,16 @@ class RecycleBinActivity : BaseActivity() {
                 entries.addAll(newEntries)
                 nextStart += page.size
                 hasMore = page.size == PAGE_SIZE && newEntries.isNotEmpty()
+                if (replaceFirstPage) RecycleBinPageCache.save(raw, entries.take(PAGE_SIZE))
                 status = if (entries.isEmpty()) "回收站为空" else "已加载 ${entries.size} 项${if (hasMore) "，可继续加载" else ""}"
             } catch (e: Exception) {
+                Log.e(TAG, "list request failed: elapsedMs=${android.os.SystemClock.elapsedRealtime() - requestStartedAt}", e)
                 status = "无法获取回收站：${e.message ?: "未知错误"}"
             } finally {
                 loading = false
                 refreshing = false
+                refreshHost.isRefreshing = false
+                Log.i(TAG, "list request finished: elapsedMs=${android.os.SystemClock.elapsedRealtime() - requestStartedAt}")
             }
         }
     }
@@ -384,6 +414,7 @@ class RecycleBinActivity : BaseActivity() {
     }
 
     private companion object {
+        const val TAG = "RecycleBin"
         const val PAGE_SIZE = 100
     }
 }

@@ -2,199 +2,265 @@ package com.baidupcs.rust.share
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
+import android.app.ActivityOptions
 import android.os.Bundle
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.shape.RoundedCornerShape
 import com.baidupcs.rust.core.CoreBridge
 import com.baidupcs.rust.core.ShareSummary
 import com.baidupcs.rust.data.CredentialsStore
 import com.baidupcs.rust.ui.BaseActivity
+import com.baidupcs.rust.ui.BottomNavigation
 import com.baidupcs.rust.ui.PcsConfirmDialog
 import com.baidupcs.rust.ui.PcsMiuixTheme
-import com.baidupcs.rust.ui.formatEpochSec
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 
-/** 我创建的分享列表。接口分页、去重、详情按需获取与取消逻辑保持原样，页面使用 Miuix Compose。 */
+/** Owned shares: compact link list with long-press copy and swipe-to-cancel. */
 class ShareManageActivity : BaseActivity() {
     private val items = mutableStateListOf<ShareSummary>()
     private var page by mutableStateOf(0)
-    private var total by mutableStateOf(0)
     private var hasMore by mutableStateOf(false)
     private var loading by mutableStateOf(false)
     private var status by mutableStateOf("")
     private var cancelTarget by mutableStateOf<ShareSummary?>(null)
-    private var detailTarget by mutableStateOf<ShareSummary?>(null)
-    private var detailPassword by mutableStateOf("")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(ComposeView(this).apply { setContent { PcsMiuixTheme { Page() } } })
-        refresh()
+        val cred = CredentialsStore(this).load()
+        val preloaded = cred?.let(ShareManagePreloader::peek)
+        if (cred != null && preloaded != null) applyPage(1, preloaded)
+        else loadPage()
+        if (intent.getBooleanExtra(BottomNavigation.EXTRA_WARM_PAGE, false)) {
+            window.decorView.post {
+                if (!isFinishing && !isDestroyed) startActivity(Intent(this, com.baidupcs.rust.files.FilesActivity::class.java))
+            }
+        }
     }
 
     @Composable
     private fun Page() {
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (status.isNotBlank()) Text(status)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton("刷新", { refresh() }, enabled = !loading)
-                if (hasMore) TextButton(if (loading) "加载中…" else "加载更多", { loadPage() }, enabled = !loading)
+        val listState = rememberLazyListState()
+        LaunchedEffect(listState) {
+            snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+                .distinctUntilChanged()
+                .collect { lastVisible ->
+                    if (hasMore && !loading && lastVisible >= items.lastIndex - 3) loadPage()
+                }
+        }
+        Column(Modifier.fillMaxSize()) {
+            Box(
+                Modifier.fillMaxWidth().height(40.dp).padding(start = 28.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text("长按分享项复制链接", maxLines = 1, fontSize = 14.sp, color = Color(0xFF666666))
             }
-            if (items.isEmpty()) Text(if (loading) "加载中…" else "暂无分享记录", Modifier.padding(16.dp))
-            else {
-                Text(if (total > 0) "已加载 ${items.size} · 共 $total 条分享" else "已加载 ${items.size} 条分享")
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(items, key = { it.shareId }) { ShareCard(it) }
+            Box(Modifier.fillMaxWidth().height(1.dp).shadow(4.dp).background(Color(0xFFDADADA)))
+            if (status.isNotBlank()) Text(status, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+            if (items.isEmpty() && !loading && status.isBlank()) {
+                Text("暂无分享记录", Modifier.padding(16.dp))
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    items(items, key = { it.shareId }) { ShareRow(it) }
+                    if (loading && items.isNotEmpty()) item { Text("正在加载…", Modifier.fillMaxWidth().padding(14.dp), color = Color.Gray, fontSize = 12.sp) }
                 }
             }
         }
-        cancelTarget?.let { s ->
+        cancelTarget?.let { share ->
             PcsConfirmDialog(
                 show = true,
                 title = "取消分享",
-                message = "确定取消分享「${s.title.ifBlank { s.path }}」？\n取消后该链接立即失效，不可恢复。",
+                message = "确定取消分享「${share.title.ifBlank { share.path }}」？\n取消后该链接立即失效，不可恢复。",
                 confirmLabel = "取消分享",
-                onConfirm = { cancelTarget = null; doCancel(s) },
+                onConfirm = { cancelTarget = null; doCancel(share) },
                 onDismiss = { cancelTarget = null },
                 cancelLabel = "返回",
             )
         }
-        detailTarget?.let { s ->
-            PcsConfirmDialog(
-                show = true,
-                title = "分享详情",
-                message = "链接：${s.link}\n提取码：${if (detailPassword.isBlank()) "无（公开分享）" else detailPassword}",
-                confirmLabel = if (detailPassword.isBlank()) "复制链接" else "复制+提取码",
-                onConfirm = {
-                    val text = if (detailPassword.isBlank()) s.link else "${s.link}?pwd=$detailPassword\n提取码：$detailPassword"
-                    copyToClipboard("分享口令", text)
-                    detailTarget = null
-                    toast("已复制")
-                },
-                onDismiss = { detailTarget = null },
-                cancelLabel = "关闭",
-            )
-        }
     }
 
+    @OptIn(ExperimentalFoundationApi::class)
     @Composable
-    private fun ShareCard(s: ShareSummary) {
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(s.title.ifBlank { s.path })
-                Text(s.link)
-                Text(metaLine(s))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton("复制链接", { copyLink(s) })
-                    TextButton("提取码", { revealPwd(s) })
-                    TextButton("取消分享", { cancelTarget = s })
+    private fun ShareRow(share: ShareSummary) {
+        var offset by remember(share.shareId) { mutableFloatStateOf(0f) }
+        val scope = rememberCoroutineScope()
+        var animation by remember(share.shareId) { mutableStateOf<Job?>(null) }
+        val maxOffset = with(LocalDensity.current) { 78.dp.toPx() }
+        Box(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 1.dp)) {
+            if (offset < 0f) {
+                Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
+                    Box(
+                        Modifier.width(78.dp).height(64.dp).clickable { offset = 0f; cancelTarget = share },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("取消分享", fontSize = 13.sp, color = Color(0xFFB3261E))
+                    }
+                }
+            }
+            Card(
+                Modifier.fillMaxWidth().offset { IntOffset(offset.roundToInt(), 0) }
+                    .pointerInput(share.shareId, maxOffset) {
+                        if (offset == 0f || offset < 0f) detectHorizontalDragGestures(
+                            onDragStart = { animation?.cancel() },
+                            onHorizontalDrag = { change, amount ->
+                                offset = (offset + amount).coerceIn(-maxOffset, 0f)
+                                change.consume()
+                            },
+                            onDragEnd = {
+                                val target = if (offset < -maxOffset / 3) -maxOffset else 0f
+                                animation = scope.launch { animate(offset, target, animationSpec = tween(220)) { value, _ -> offset = value } }
+                            },
+                            onDragCancel = {
+                                animation = scope.launch { animate(offset, 0f, animationSpec = tween(220)) { value, _ -> offset = value } }
+                            },
+                        )
+                    }
+                    .combinedClickable(
+                        onClick = { if (offset != 0f) offset = 0f },
+                        onLongClick = { copyCompleteLink(share) },
+                    ),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val name = share.title.ifBlank { share.path.substringAfterLast('/') }
+                        val isProbablyFolder = '.' !in name.substringAfterLast('/')
+                        Text(if (isProbablyFolder) "📁" else "📄", Modifier.width(36.dp), fontSize = 22.sp)
+                        Text(name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    val directoryPath = share.path.substringBeforeLast('/').ifEmpty { "/" }
+                    Text(
+                        directoryPath,
+                        modifier = Modifier.widthIn(max = 280.dp).combinedClickable(
+                            onClick = { openCloudPath(share.path, share.fsId) },
+                            onLongClick = { copyCompleteLink(share) },
+                        ),
+                        color = Color(0xFF777777),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
     }
 
-    private fun refresh() {
-        items.clear()
-        page = 0
-        total = 0
-        hasMore = false
-        loadPage()
+    private fun openCloudPath(path: String, fsId: Long) {
+        val intent = Intent(this, com.baidupcs.rust.files.FilesActivity::class.java).apply {
+            putExtra(com.baidupcs.rust.files.FilesActivity.EXTRA_LOCATE_PATH, path)
+            putExtra(com.baidupcs.rust.files.FilesActivity.EXTRA_LOCATE_FS_ID, fsId)
+            putExtra(com.baidupcs.rust.files.FilesActivity.EXTRA_RETURN_TO_SHARE_MANAGER, true)
+            addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        startActivity(intent, ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle())
+    }
+
+    private fun copyCompleteLink(share: ShareSummary) {
+        val cred = CredentialsStore(this).load() ?: run { toast("未登录"); return }
+        status = "正在获取提取码…"
+        pageScope.launch {
+            val result = runCatching { CoreBridge.shareDetailCore(cred, share.shareId) }
+            if (isFinishing || isDestroyed) return@launch
+            status = ""
+            result.onSuccess { detail ->
+                val value = if (detail.pwd.isBlank()) share.link else "${share.link}?pwd=${detail.pwd}\n提取码：${detail.pwd}"
+                val manager = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                manager.setPrimaryClip(ClipData.newPlainText("分享口令", value))
+                toast("链接和提取码已复制")
+            }.onFailure { toast("获取提取码失败：${it.message}") }
+        }
     }
 
     private fun loadPage() {
-        if (loading) return
+        if (loading || !hasMore && page > 0) return
         val cred = CredentialsStore(this).load()
         if (cred == null) { status = "未登录，请先在首页登录百度账号"; return }
         loading = true
         val target = page + 1
-        status = if (items.isEmpty()) "加载中…" else "加载更多…"
         pageScope.launch {
             val result = runCatching { CoreBridge.shareListCore(cred, target) }
             if (isFinishing || isDestroyed) return@launch
             loading = false
-            result.onSuccess { p ->
-                val known = items.mapTo(HashSet()) { it.shareId }
-                val before = items.size
-                items.addAll(p.shares.filter { it.shareId !in known })
-                page = target
-                total = p.total
-                hasMore = p.shares.isNotEmpty() && items.size > before
-                status = ""
-            }.onFailure { e -> status = "加载失败：${e.message}" }
+            result.onSuccess { response ->
+                applyPage(target, response)
+                if (target == 1) ShareManagePreloader.save(cred, response)
+            }.onFailure { status = "加载失败：${it.message}" }
         }
     }
 
-    private fun metaLine(s: ShareSummary): String = buildList {
-        add(expiryLabel(s))
-        statusLabel(s.status)?.let(::add)
-        add("浏览 ${s.viewCount} 次")
-    }.joinToString(" · ")
-
-    private fun expiryLabel(s: ShareSummary): String = when {
-        s.expiredType == -1 -> "已过期"
-        s.expiredType == 1 -> "永久有效"
-        s.expireAt > 0 -> "${formatEpochSec(s.expireAt)} 到期"
-        else -> "有期限"
-    }
-
-    private fun statusLabel(status: Int): String? = when (status) {
-        0 -> null
-        1 -> "已失效"
-        3 -> "审核中"
-        else -> "状态异常($status)"
-    }
-
-    private fun copyLink(s: ShareSummary) {
-        copyToClipboard("分享链接", s.link)
-        toast("链接已复制")
-    }
-
-    private fun revealPwd(s: ShareSummary) {
+    private fun doCancel(share: ShareSummary) {
         val cred = CredentialsStore(this).load() ?: return
-        status = "正在获取「${s.title}」的提取码…"
+        status = "正在取消分享…"
         pageScope.launch {
-            val result = runCatching { CoreBridge.shareDetailCore(cred, s.shareId) }
-            if (isFinishing || isDestroyed) return@launch
-            status = ""
-            result.onSuccess { detail -> detailPassword = detail.pwd; detailTarget = s }
-                .onFailure { e -> toast("获取提取码失败：${e.message}") }
-        }
-    }
-
-    private fun doCancel(s: ShareSummary) {
-        val cred = CredentialsStore(this).load() ?: return
-        status = "正在取消「${s.title}」…"
-        pageScope.launch {
-            val result = runCatching { CoreBridge.shareCancelCore(cred, listOf(s.shareId)) }
+            val result = runCatching { CoreBridge.shareCancelCore(cred, listOf(share.shareId)) }
             if (isFinishing || isDestroyed) return@launch
             result.onSuccess {
-                items.remove(s)
-                if (total > 0) total--
+                ShareManagePreloader.invalidate()
+                items.remove(share)
                 status = ""
                 toast("分享已取消")
-            }.onFailure { e -> status = "取消失败：${e.message}" }
+            }.onFailure { status = "取消失败：${it.message}" }
         }
     }
 
-    private fun copyToClipboard(label: String, content: String) {
-        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText(label, content))
+    private fun applyPage(target: Int, response: com.baidupcs.rust.core.SharePage) {
+        val known = if (target == 1) HashSet() else items.mapTo(HashSet()) { it.shareId }
+        if (target == 1) items.clear()
+        items.addAll(response.shares.filter { known.add(it.shareId) })
+        page = target
+        hasMore = response.shares.isNotEmpty() && items.size < response.total
+        status = ""
     }
 }

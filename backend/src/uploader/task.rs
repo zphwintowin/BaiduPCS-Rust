@@ -53,6 +53,9 @@ pub struct UploadTask {
     pub completed_at: Option<i64>,
     /// 错误信息
     pub error: Option<String>,
+    /// 单文件直传的预创建 uploadid，用于持久化续传会话。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload_id: Option<String>,
 
     // === 秒传相关字段 ===
     /// 是否为秒传上传
@@ -187,6 +190,7 @@ impl UploadTask {
             started_at: None,
             completed_at: None,
             error: None,
+            upload_id: None,
             is_rapid_upload: false,
             content_md5: None,
             slice_md5: None,

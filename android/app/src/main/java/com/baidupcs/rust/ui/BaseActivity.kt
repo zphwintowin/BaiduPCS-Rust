@@ -2,6 +2,7 @@ package com.baidupcs.rust.ui
 
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.content.Intent
 import android.os.Build
 import android.util.TypedValue
 import android.view.View
@@ -98,6 +99,17 @@ abstract class BaseActivity : ComponentActivity() {
      *         33+ 由 [OnBackInvokedCallback] 进来，低版本由 `onBackPressed()` 进来。
      */
     protected open fun onSystemBack(): Boolean = false
+
+    override fun onResume() {
+        super.onResume()
+        window.decorView.alpha = if (intent.getBooleanExtra(BottomNavigation.EXTRA_WARM_PAGE, false) ||
+            intent.getBooleanExtra(BottomNavigation.EXTRA_WARMING_MY_PAGE, false)) 0f else 1f
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
 
     override fun onStart() {
         super.onStart()

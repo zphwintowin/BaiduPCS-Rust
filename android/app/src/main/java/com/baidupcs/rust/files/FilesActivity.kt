@@ -37,6 +37,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imeAnimationTarget
@@ -47,18 +49,20 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
@@ -119,8 +123,14 @@ import com.baidupcs.rust.log.Logger
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
@@ -221,6 +231,9 @@ class FilesActivity : BaseActivity() {
         private const val REQ_PICK_BATCH_DOWNLOAD_DIR = 2005
         /** 按完整路径定位单个文件（进其所在目录并把目标行滚到屏幕中部）；上传列表已不再用它（只列未完成） */
         const val EXTRA_LOCATE_PATH = "locate_path"
+        const val EXTRA_LOCATE_FS_ID = "locate_fs_id"
+        /** 从分享管理的路径链接进入；返回直接回到分享管理页。 */
+        const val EXTRA_RETURN_TO_SHARE_MANAGER = "return_to_share_manager"
         /** 转存完成跳转：只打开这个网盘目录（不定位具体文件，让用户看整批成品） */
         const val EXTRA_OPEN_DIR = "open_dir"
         /** 提取码格式：4 位 ASCII 字母或数字（与核心 create_share / Web validate_pwd 同规则） */
@@ -297,6 +310,8 @@ class FilesActivity : BaseActivity() {
     private var pageFadeTransition: PageFadeTransition? = null
     private var itemsRevision by mutableIntStateOf(0)
     private var listFooterVisible by mutableStateOf(true)
+    private var startupMaskVisible by mutableStateOf(true)
+    private var startupMaskPending = true
     private var pendingScrollRestore by mutableStateOf<Pair<Int, Int>?>(null)
     private lateinit var swipeRefresh: SwipeRefreshLayout
     private lateinit var breadcrumbView: ComposeView
@@ -419,7 +434,10 @@ class FilesActivity : BaseActivity() {
     private var pendingBatchEntries: List<FileEntry>? = null
 
     /** 上传列表「查看」跳转带进来的目标：首页加载完成后定位到它并清空（只消费一次） */
-    private var pendingLocatePath: String? = null
+    private var pendingLocatePath by mutableStateOf<String?>(null)
+    private var pendingLocateFsId: Long = 0L
+    /** 独立的请求序号，清空 pendingLocatePath 时不取消正在执行的 LazyList 滚动动画。 */
+    private var locateRequestVersion by mutableIntStateOf(0)
 
     /** 非空即处于全盘搜索结果模式：[loadNextPage] 走 searchFilesCore 而非列目录；回退/进入子目录会清空回到浏览 */
     private var searchKey: String? = null
@@ -628,6 +646,29 @@ class FilesActivity : BaseActivity() {
                             }
                         }
                     }
+                    LaunchedEffect(startupMaskVisible) {
+                        if (startupMaskVisible) {
+                            delay(10_000)
+                            startupMaskVisible = false
+                        }
+                    }
+                    AnimatedVisibility(
+                        visible = startupMaskVisible,
+                        modifier = Modifier.fillMaxSize().zIndex(100f),
+                        enter = fadeIn(tween(120)),
+                        exit = fadeOut(tween(180)),
+                    ) {
+                        Box(
+                            Modifier.fillMaxSize().background(Color.White).clickable { },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Text("BaiduPCS", color = Color(0xFF202124), fontSize = 20.sp)
+                                CircularProgressIndicator(size = 30.dp, strokeWidth = 3.dp)
+                                Text("正在准备首页", color = Color(0xFF777777), fontSize = 13.sp)
+                            }
+                        }
+                    }
                 },
                 onSearchSubmit = { query ->
                     if (cred == null) toast("未登录：请先回首页完成登录") else doSearch(query)
@@ -637,6 +678,8 @@ class FilesActivity : BaseActivity() {
 
         cred = credentialsStore.load()
         if (cred == null) {
+            startupMaskPending = false
+            startupMaskVisible = false
             renderBreadcrumb()
             statusText.text = "未登录：请先回首页完成登录后再浏览"
             listFooterVisible = false
@@ -645,7 +688,7 @@ class FilesActivity : BaseActivity() {
         // 记住上次浏览目录（AppSettings.rememberNetdiskPath，本次是该配置的首个消费方）；
         // 带「查看」目标时改开目标所在目录，首页加载完把目标行滚到屏幕中部
         val openDirTarget = intent?.getStringExtra(EXTRA_OPEN_DIR)
-        val locate = intent?.getStringExtra(EXTRA_LOCATE_PATH)
+        val locate = intent?.getStringExtra(EXTRA_LOCATE_PATH)?.let(::normalizeLocatePath)
         if (requestedSearch.isNotBlank()) {
             currentDir = settingsStore.lastNetdiskPath() ?: "/"
             doSearch(requestedSearch)
@@ -657,11 +700,17 @@ class FilesActivity : BaseActivity() {
             openDir(settingsStore.lastNetdiskPath() ?: "/")
         } else if (locate != null) {
             pendingLocatePath = locate
+            pendingLocateFsId = intent?.getLongExtra(EXTRA_LOCATE_FS_ID, 0L) ?: 0L
+            locateRequestVersion++
             // 首页往往装不下目标（目录项数 > 一页），交给 tryLocatePending 自动续页找
             openDir(parentOf(locate), keepLocate = true)
         } else {
             val initialDir = settingsStore.lastNetdiskPath() ?: "/"
             if (!restoreRecentDirectory(initialDir)) openDir(initialDir)
+            else {
+                startupMaskPending = false
+                startupMaskVisible = false
+            }
         }
 
         // 从磁盘恢复历史下载记录（冷启动 RUNNING/COPYING 降级 INTERRUPTED/FAILED；幂等，仅首次生效）
@@ -701,6 +750,20 @@ class FilesActivity : BaseActivity() {
                 firstVisibleScrollOffset = lazyListState?.firstVisibleItemScrollOffset ?: 0,
             )
         }
+    }
+
+    /** Share Manager navigation reuses this Activity so the directory cache and list state stay warm. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val locate = intent.getStringExtra(EXTRA_LOCATE_PATH)?.let(::normalizeLocatePath) ?: return
+        if (!locate.startsWith("/")) return
+        pendingLocatePath = locate
+        pendingLocateFsId = intent.getLongExtra(EXTRA_LOCATE_FS_ID, 0L)
+        locateRequestVersion++
+        // Share destinations are not constrained by the previously selected category tab.
+        categoryFilter = null
+        statusText.text = ""
+        openDir(parentOf(locate), keepLocate = true)
     }
 
     /**
@@ -784,7 +847,17 @@ class FilesActivity : BaseActivity() {
             openDir(currentDir) // openDir 会清空 searchKey 并重拉当前浏览目录
             return true
         }
-        if (currentDir == "/") return false
+        if (intent.getBooleanExtra(EXTRA_RETURN_TO_SHARE_MANAGER, false)) {
+            finish()
+            overridePendingTransition(0, 0)
+            return true
+        }
+        if (currentDir == "/") {
+            // The pre-rendered My tab is retained below Files; the netdisk root still exits
+            // the task instead of exposing that warm page as an unintended back destination.
+            finishAffinity()
+            return true
+        }
         openDir(parentOf(currentDir))
         return true
     }
@@ -815,7 +888,11 @@ class FilesActivity : BaseActivity() {
         val cachedTarget = if (preserveUntilFirstPage) null else cred?.let { account ->
             FilesPageMemoryCache.find(account.bduss, dir, sortKey, sortAsc, categoryFilter)
         }
-        if (!keepLocate) pendingLocatePath = null
+        if (!keepLocate) {
+            pendingLocatePath = null
+            pendingLocateFsId = 0L
+            locateRequestVersion++
+        }
         loadJob?.cancel()
         searchKey = null // 进入任何目录即退出全盘搜索模式，回到常规浏览
         // 切目录即退出多选（跨目录勾选无意义，fsId 会指到别处的旧项）
@@ -824,8 +901,8 @@ class FilesActivity : BaseActivity() {
         batchBar?.visibility = View.GONE
         requestSeq++
         // 切目录不打断下载：执行已搬进前台服务，回本页或通知栏都能看到进度（见 download/DownloadService）
-        val keepCurrentPage = items.isNotEmpty() && (preserveUntilFirstPage || dir != currentDir)
-        preservingListDuringNavigation = keepCurrentPage && !preserveUntilFirstPage && dir != currentDir
+        val keepCurrentPage = items.isNotEmpty() && (preserveUntilFirstPage || dir != currentDir || keepLocate)
+        preservingListDuringNavigation = keepCurrentPage && !preserveUntilFirstPage && (dir != currentDir || keepLocate)
         preservingListDuringRefresh = keepCurrentPage && preserveUntilFirstPage
         pendingDirectoryPath = dir.takeIf { preservingListDuringNavigation }
         if (!preservingListDuringNavigation) currentDir = dir
@@ -848,6 +925,13 @@ class FilesActivity : BaseActivity() {
             preservingListDuringRefresh = false
             loading = false
             applySnapshot(cachedTarget)
+            // A cached page is already ready: don't leave the cold-start mask over it, and don't
+            // restore its old scroll position over an explicit share-item locator.
+            startupMaskPending = false
+            startupMaskVisible = false
+            if (keepLocate && pendingLocatePath != null) {
+                pendingScrollRestore = null
+            }
             return
         }
         loadNextPage()
@@ -926,6 +1010,7 @@ class FilesActivity : BaseActivity() {
     private fun reloadCategory() {
         loadJob?.cancel()
         pendingLocatePath = null
+        locateRequestVersion++
         searchKey = null
         selectMode = false
         selectedIds.clear()
@@ -969,6 +1054,7 @@ class FilesActivity : BaseActivity() {
         loadJob?.cancel()
         requestSeq++
         pendingLocatePath = null
+        locateRequestVersion++
         searchKey = key
         categoryFilter = null
         items.clear()
@@ -998,7 +1084,6 @@ class FilesActivity : BaseActivity() {
         loading = true
         listFooterVisible = true
         loadJob = pageScope.launch {
-            var ok = false
             try {
                 val list = pageRequestMutex.withLock {
                     // 在锁内再次检查序号：切换期间排队的旧请求不应再发往百度接口。
@@ -1070,7 +1155,6 @@ class FilesActivity : BaseActivity() {
                     applyPage()
                 }
                 if (nextPage == 1 && key == null) preloadCategories(dir)
-                ok = true
             } catch (e: Exception) {
                 if (seq != requestSeq) return@launch
                 pendingDirectoryPath = null
@@ -1089,12 +1173,13 @@ class FilesActivity : BaseActivity() {
             } finally {
                 if (seq == requestSeq) {
                     loading = false
+                    if (startupMaskPending && nextPage == 1) {
+                        startupMaskPending = false
+                        startupMaskVisible = false
+                    }
                     preservingListDuringRefresh = false
                     preservingListDuringNavigation = false
                     swipeRefresh.isRefreshing = false
-                    // 「查看」跳转的目标可能落在后续页：每加载完一页试一次，
-                    // 未命中且未到末尾会自动续页接着找（loading 已置 false，可安全再进 loadNextPage）
-                    if (ok) tryLocatePending()
                 }
             }
         }
@@ -1131,14 +1216,23 @@ class FilesActivity : BaseActivity() {
      * Compose 状态切换后使用 LazyListState 异步定位，避免依赖原生 ListView 布局时序。
      */
     @SuppressLint("SetTextI18n")
-    private fun tryLocatePending() {
+    private suspend fun tryLocatePending() {
         val target = pendingLocatePath ?: return
         val name = target.substringAfterLast('/')
-        val index = items.indexOfFirst { !it.isDir && it.path == target }
+        val targetFsId = pendingLocateFsId
+        val index = items.indexOfFirst {
+            if (targetFsId > 0) it.fsId == targetFsId else normalizeLocatePath(it.path) == target
+        }
         if (index >= 0) {
             pendingLocatePath = null
+            pendingLocateFsId = 0L
             statusText.text = "已定位：$name"
-            pageScope.launch { lazyListState?.scrollToItem(index) }
+            val state = lazyListState ?: return
+            state.animateScrollToItem(index)
+            withFrameNanos { }
+            val rowHeight = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.size ?: return
+            val centerOffset = -((state.layoutInfo.viewportSize.height - rowHeight).coerceAtLeast(0) / 2)
+            state.scrollToItem(index, centerOffset)
             return
         }
         if (!endReached) {
@@ -1146,9 +1240,13 @@ class FilesActivity : BaseActivity() {
             loadNextPage()
         } else {
             pendingLocatePath = null
+            pendingLocateFsId = 0L
             statusText.text = "已在 $currentDir 翻到末尾仍未找到「$name」（可能在其它目录或已被改名/删除）"
         }
     }
+
+    private fun normalizeLocatePath(path: String): String =
+        path.trim().trimEnd('/').ifEmpty { "/" }
 
     /**
      * 点按条目：目录进目录；文件 = **「打开」**（对齐原生百度网盘 App 的手感）。
@@ -2668,6 +2766,22 @@ class FilesActivity : BaseActivity() {
                 if (totalItems > 0 && lastVisible >= totalItems - LOAD_AHEAD && !loading && !endReached) loadNextPage()
             }
         }
+        LaunchedEffect(locateRequestVersion) {
+            // Keep this effect alive while tryLocatePending clears the request before scrolling.
+            // Keying on pendingLocatePath/itemsRevision would cancel the scroll as soon as it
+            // finds the row, or restart the lookup on every page update.
+            val requestVersion = locateRequestVersion
+            while (requestVersion == locateRequestVersion && pendingLocatePath != null) {
+                withFrameNanos { }
+                val previousRevision = itemsRevision
+                tryLocatePending()
+                if (pendingLocatePath == null) break
+                snapshotFlow { Triple(itemsRevision, endReached, loading) }
+                    .first { (revision, finished, isLoading) ->
+                        revision != previousRevision || (finished && !isLoading)
+                    }
+            }
+        }
         LaunchedEffect(pendingScrollRestore, itemsRevision) {
             val restore = pendingScrollRestore ?: return@LaunchedEffect
             // Wait for the first page before applying a restored/reset position. Calling
@@ -2962,7 +3076,7 @@ class FilesActivity : BaseActivity() {
                 val bitmap = thumbnail.value
                 if (bitmap != null) Image(bitmap.asImageBitmap(), contentDescription = null, modifier = Modifier.size(36.dp), contentScale = ContentScale.Crop)
                 else Text(icon, Modifier.size(36.dp).padding(top = 3.dp))
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(mapping?.originalName ?: entry.filename, Modifier.fillMaxWidth())
                     Text(meta, Modifier.fillMaxWidth(), fontSize = 12.sp, color = Color.Gray)
                 }

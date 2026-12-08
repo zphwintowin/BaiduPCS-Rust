@@ -1103,6 +1103,55 @@ impl NetdiskClient {
         Ok(file_list)
     }
 
+    /// 获取指定目录范围内的某一类别文件（与百度 `categorylist` 接口对齐）。
+    pub async fn list_by_category(
+        &self,
+        category: &str,
+        dir: &str,
+        recursion: bool,
+        start: u32,
+        limit: u32,
+        order: &str,
+        desc: bool,
+    ) -> Result<FileListResponse> {
+        let response = self.client.get("https://pan.baidu.com/rest/2.0/xpan/multimedia")
+            .query(&[
+                ("method", "categorylist"),
+                ("category", category),
+                ("parent_path", dir),
+                ("recursion", if recursion { "1" } else { "0" }),
+                ("start", &start.to_string()),
+                ("limit", &limit.to_string()),
+                ("order", order),
+                ("desc", if desc { "1" } else { "0" }),
+                ("web", "1"), ("clienttype", "0"), ("app_id", "250528"),
+            ])
+            .header("Cookie", self.bduss_cookie_header())
+            .header("User-Agent", &self.mobile_user_agent)
+            .send().await.context("获取分类文件列表失败")?;
+        let json: Value = response.json().await.context("解析分类文件列表失败")?;
+        let errno = json["errno"].as_i64().unwrap_or(-1) as i32;
+        if errno != 0 {
+            anyhow::bail!("分类文件列表 API error {errno}: {}", json["errmsg"].as_str().unwrap_or(""));
+        }
+        let list = serde_json::from_value(json["list"].clone()).context("解析分类文件项失败")?;
+        Ok(FileListResponse { errno, errmsg: String::new(), list, guid: 0, guid_info: String::new() })
+    }
+
+    /// 查询云盘总空间与已用空间。
+    pub async fn fetch_quota(&self) -> Result<(u64, u64)> {
+        let response = self.client.get("https://pan.baidu.com/api/quota")
+            .query(&[("checkfree", "1"), ("checkexpire", "1"), ("checkneteasy", "1"), ("web", "1"), ("clienttype", "0"), ("app_id", "250528")])
+            .header("Cookie", self.bduss_cookie_header())
+            .header("User-Agent", &self.web_user_agent)
+            .send().await.context("获取网盘空间信息失败")?;
+        let json: Value = response.json().await.context("解析网盘空间信息失败")?;
+        if json["errno"].as_i64().unwrap_or(-1) != 0 {
+            anyhow::bail!("获取网盘空间失败 errno={}: {}", json["errno"], json["errmsg"].as_str().unwrap_or(""));
+        }
+        Ok((json["total"].as_u64().unwrap_or(0), json["used"].as_u64().unwrap_or(0)))
+    }
+
     /// 搜索文件
     ///
     /// # 参数
@@ -1218,6 +1267,54 @@ impl NetdiskClient {
             errmsg: String::new(),
             list,
         })
+    }
+
+    /// 按网盘文件 ID 获取当前路径。分享记录里的 typicalPath 可能在文件被移动或改名后过期，
+    /// 分享记录同时带有 fsIds；用 filemetas 按 ID 查询可以拿到云端当前路径。
+    pub async fn filemetas_by_fs_ids(
+        &self,
+        fs_ids: &[u64],
+    ) -> Result<crate::netdisk::FileMetasResponse> {
+        if fs_ids.is_empty() {
+            return Ok(crate::netdisk::FileMetasResponse {
+                errno: 0,
+                errmsg: String::new(),
+                list: Vec::new(),
+            });
+        }
+
+        let fsids = serde_json::to_string(fs_ids)?;
+        let response = self
+            .client
+            .get("https://pan.baidu.com/rest/2.0/xpan/multimedia")
+            .query(&[
+                ("method", "filemetas"),
+                ("fsids", fsids.as_str()),
+                ("dlink", "0"),
+                ("thumb", "0"),
+                ("extra", "1"),
+                ("clienttype", "0"),
+                ("web", "1"),
+                ("app_id", "250528"),
+            ])
+            .header("Cookie", self.bduss_cookie_header())
+            .header("User-Agent", &self.web_user_agent)
+            .send()
+            .await
+            .context("按 fs_id 获取文件元信息请求失败")?;
+
+        let response: crate::netdisk::FileMetasResponse = response
+            .json()
+            .await
+            .context("解析按 fs_id 获取文件元信息响应失败")?;
+        if response.errno != 0 {
+            anyhow::bail!(
+                "按 fs_id 获取文件元信息失败 errno={}: {}",
+                response.errno,
+                response.errmsg
+            );
+        }
+        Ok(response)
     }
 
     /// 通过完整路径在其父目录列表中精确匹配文件项（用于按路径解析 fs_id 等元信息）。
@@ -2311,6 +2408,21 @@ impl NetdiskClient {
         crate::netdisk::share::provider_for(info.kind)
             .transfer(self, info, fs_ids, target_path, internal_task_id, token)
             .await
+    }
+
+    /// 带进度通知的转存入口。百度转存为一次提交操作，完成后回报 100%。
+    pub async fn transfer_share_files_for_with_progress(
+        &self,
+        info: &crate::transfer::SharePageInfo,
+        fs_ids: &[u64],
+        target_path: &str,
+        internal_task_id: Option<&str>,
+        token: Option<&str>,
+        on_progress: Option<crate::netdisk::share::ProgressCallback>,
+    ) -> Result<crate::transfer::TransferResult> {
+        let result = self.transfer_share_files_for(info, fs_ids, target_path, internal_task_id, token).await?;
+        if let Some(callback) = on_progress { callback(100); }
+        Ok(result)
     }
 
     /// 访问个人版分享页面，获取分享信息

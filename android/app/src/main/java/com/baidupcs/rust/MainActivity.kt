@@ -78,10 +78,19 @@ class MainActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         store = CredentialsStore(this)
         if (!intent.getBooleanExtra(BottomNavigation.EXTRA_MY_TAB, false)) {
-            startActivity(Intent(this, FilesActivity::class.java))
-            // MainActivity is only the launcher trampoline for the Files root. Keeping it on
-            // the back stack leaves an empty Activity behind the real Home screen.
-            finish()
+            // Build and draw the My page under an invisible window before opening Files.
+            // The Activity remains in the task and is brought forward by the bottom tab,
+            // so its Compose tree is already warm on the first switch.
+            intent.putExtra(BottomNavigation.EXTRA_MY_TAB, true)
+            intent.putExtra(BottomNavigation.EXTRA_WARMING_MY_PAGE, true)
+            window.decorView.alpha = 0f
+            showMyPage(savedInstanceState)
+            window.decorView.post {
+                if (!isFinishing && !isDestroyed) {
+                    startActivity(Intent(this, RecycleBinActivity::class.java)
+                        .putExtra(BottomNavigation.EXTRA_WARM_PAGE, true))
+                }
+            }
             return
         }
 
@@ -107,10 +116,10 @@ class MainActivity : BaseActivity() {
                             "退出当前账号" to { logout() },
                         ))
                         group("网盘与传输", listOf(
-                            "回收站" to { startActivity(Intent(this@MainActivity, RecycleBinActivity::class.java)) },
+                            "回收站" to { startActivity(Intent(this@MainActivity, RecycleBinActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)) },
                         ))
                         group("分享", listOf(
-                            "分享管理" to { startActivity(Intent(this@MainActivity, com.baidupcs.rust.share.ShareManageActivity::class.java)) },
+                            "分享管理" to { startActivity(Intent(this@MainActivity, com.baidupcs.rust.share.ShareManageActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)) },
                             "分享订阅" to { startActivity(Intent(this@MainActivity, com.baidupcs.rust.share.ShareSubscriptionActivity::class.java)) },
                         ))
                         group("备份", listOf("自动备份设置" to { startActivity(Intent(this@MainActivity, com.baidupcs.rust.backup.BackupActivity::class.java)) }))
@@ -155,8 +164,8 @@ class MainActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
-        // 启动器入口只负责把首次导航送到网盘页；此时 MainActivity 是任务栈里的路由占位实例，
-        // 没有「我的」页控件，不能运行依赖 statusText 的主页刷新逻辑。
+        window.decorView.alpha = if (intent.getBooleanExtra(BottomNavigation.EXTRA_WARMING_MY_PAGE, false)) 0f else 1f
+        // 隐藏预热期间不做前台态处理；首次切回「我的」页时会收到不带此标记的新 Intent。
         if (!intent.getBooleanExtra(BottomNavigation.EXTRA_MY_TAB, false) || !myPageInstalled) return
         val firstForeground = !hasEnteredForeground
         hasEnteredForeground = true
@@ -171,6 +180,11 @@ class MainActivity : BaseActivity() {
         maybeAutoBackup()
         window.decorView.post {
             if (!isFinishing && !isDestroyed) {
+                store.load()?.let(com.baidupcs.rust.share.ShareManagePreloader::preload)
+            }
+        }
+        window.decorView.post {
+            if (!isFinishing && !isDestroyed) {
                 maybeRunAlbumBackupIfDue(
                     if (firstForeground) com.baidupcs.rust.backup.BackupEngine.TRIGGER_BOOT
                     else com.baidupcs.rust.backup.BackupEngine.TRIGGER_SESSION,
@@ -183,8 +197,7 @@ class MainActivity : BaseActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.getBooleanExtra(BottomNavigation.EXTRA_MY_TAB, false)) {
-            // Launcher MainActivity 最初只是路由占位；首次切到「我的」时直接装配页面，
-            // 后续切 Tab 复用已有 View，避免 recreate 导致闪白和重复初始化。
+            // 首次启动时页面已在后台组合；后续只重用已有 View，不 recreate。
             if (!myPageInstalled) showMyPage(null)
         }
     }
@@ -194,11 +207,6 @@ class MainActivity : BaseActivity() {
         val backup = com.baidupcs.rust.backup.BackupEngine
         if (!backup.shouldRunOnBoot(this)) return
         backup.runOnceAsync(this, trigger)
-    }
-
-    override fun onPause() {
-        super.onPause()
-        coreJob?.cancel()
     }
 
     /** 调 Rust 核心验证 BDUSS，把首页从“凭证已存”升级成“已登录：xxx (SVIP) + 容量” */
@@ -240,9 +248,9 @@ class MainActivity : BaseActivity() {
         }
         val time = formatEpochMillis(cred.savedAt)
         statusText = buildString {
-            appendLine("当前状态：已登录（正在通过 Rust 核心验证…）")
+            appendLine("当前状态：已登录")
             appendLine()
-            appendLine("STOKEN   : ${if (cred.stoken != null) "已有" else "缺失（将由核心预热补齐）"}")
+            appendLine("STOKEN   : ${if (cred.stoken != null) "已有" else "缺失"}")
             appendLine("保存时间 : $time")
         }
     }

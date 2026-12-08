@@ -86,6 +86,7 @@
             android:name=".files.FilesActivity"
             android:exported="false"
             android:label="网盘文件"
+            android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|keyboardHidden" />
 
         <activity android:name=".files.QrScanActivity" android:exported="false" android:label="扫一扫" />

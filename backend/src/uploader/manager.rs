@@ -3094,6 +3094,7 @@ impl UploadManager {
             started_at: Some(metadata.created_at.timestamp()),
             completed_at: metadata.completed_at.map(|t| t.timestamp()),
             error: None,
+            upload_id: None,
             is_rapid_upload: false,
             content_md5: None,
             slice_md5: None,

@@ -35,6 +35,9 @@ use crate::transfer::{
     ShareFileListResult, ShareKind, ShareLink, SharePageInfo, SharedFileInfo, TransferResult,
 };
 
+/// 转存完成进度回调（百分比）。
+pub type ProgressCallback = std::sync::Arc<dyn Fn(u32) + Send + Sync>;
+
 /// 一次分享类 HTTP 请求的描述
 ///
 /// 由 [`NetdiskClient::send_share_request`] 执行，两个 provider 只负责填这个结构，

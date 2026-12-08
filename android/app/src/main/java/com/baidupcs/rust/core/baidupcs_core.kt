@@ -1088,7 +1088,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_baidupcs_core_checksum_func_create_share() and 0xFFFF) != 24681) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_baidupcs_core_checksum_func_delete_files() and 0xFFFF) != 41286) {
+    if ((lib.uniffi_baidupcs_core_checksum_func_delete_files() and 0xFFFF) != 55782) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_baidupcs_core_checksum_func_download_file() and 0xFFFF) != 51828) {
@@ -3007,6 +3007,11 @@ data class ShareSummary (
     var `shareId`: kotlin.Long
     , 
     /**
+     * 分享代表项的网盘文件 ID，用于在目录列表中按身份定位，避免路径格式差异造成漏项。
+     */
+    var `fsId`: kotlin.Long
+    , 
+    /**
      * 从 typical_path 取的文件名
      */
     var `title`: kotlin.String
@@ -3054,6 +3059,7 @@ public object FfiConverterTypeShareSummary: FfiConverterRustBuffer<ShareSummary>
     override fun read(buf: ByteBuffer): ShareSummary {
         return ShareSummary(
             FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
@@ -3066,6 +3072,7 @@ public object FfiConverterTypeShareSummary: FfiConverterRustBuffer<ShareSummary>
 
     override fun allocationSize(value: ShareSummary) = (
             FfiConverterLong.allocationSize(value.`shareId`) +
+            FfiConverterLong.allocationSize(value.`fsId`) +
             FfiConverterString.allocationSize(value.`title`) +
             FfiConverterString.allocationSize(value.`path`) +
             FfiConverterString.allocationSize(value.`link`) +
@@ -3077,6 +3084,7 @@ public object FfiConverterTypeShareSummary: FfiConverterRustBuffer<ShareSummary>
 
     override fun write(value: ShareSummary, buf: ByteBuffer) {
             FfiConverterLong.write(value.`shareId`, buf)
+            FfiConverterLong.write(value.`fsId`, buf)
             FfiConverterString.write(value.`title`, buf)
             FfiConverterString.write(value.`path`, buf)
             FfiConverterString.write(value.`link`, buf)
@@ -4044,7 +4052,7 @@ public object FfiConverterSequenceTypeShareSummary: FfiConverterRustBuffer<List<
          * `paths` 为待删的网盘绝对路径列表（文件的 `path` 或目录的 `path`）。删除走 web 端
          * `/api/filemanager?opera=delete`，与建目录一样**必须先有 bdstoken**，故先 `warmup_and_get_cookies()`
          * 借 ptoken 预热补齐。目录会**递归删除其内部全部内容**（`delete_files_chunked` 内部对大目录
-         * 分块删、规避 errno=132 二次验证）。网盘删除不走回收、不可撤销，调用方须自行做二次确认。
+         * 分块删、规避 errno=132 二次验证）。百度侧删除会进入回收站，可从回收站页恢复。
          * 阻塞网络调用，须在 IO 线程调。部分失败（非全部成功）以 `ApiError` 带 `error` 文案报出。
          */
     @Throws(CoreException::class) fun `deleteFiles`(`cred`: Credentials, `paths`: List<kotlin.String>)

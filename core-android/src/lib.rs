@@ -13,7 +13,7 @@ use std::sync::{Arc, OnceLock};
 use baidu_netdisk_rust::auth::constants::USER_AGENT;
 use baidu_netdisk_rust::auth::{CookieLoginAuth, QRCode, QRCodeAuth, QRCodeStatus, Uid, UserAuth};
 use baidu_netdisk_rust::config::VipType;
-use baidu_netdisk_rust::downloader::{DownloadEngine, DownloadTask, ResumeSpec, TaskStatus};
+use baidu_netdisk_rust::downloader::{DownloadEngine, DownloadTask, TaskStatus};
 use baidu_netdisk_rust::netdisk::client::validate_filename;
 use baidu_netdisk_rust::netdisk::{
     FileOperationItem, FileOperationOutcome, NetdiskClient, OnDup, RenameItem,
@@ -894,14 +894,6 @@ pub fn download_file(
     }
     let engine = DownloadEngine::new(user);
     // 🔥 断点续传：仅在开关打开且身份/目录齐备时启用，否则 None（关开关路径与今日等价）
-    let resume_spec = if resume && !resume_id.is_empty() && !wal_dir.is_empty() {
-        Some(ResumeSpec {
-            wal_dir: PathBuf::from(&wal_dir),
-            task_id: resume_id,
-        })
-    } else {
-        None
-    };
     let task = Arc::new(Mutex::new(DownloadTask::new(
         fs_id.max(0) as u64,
         remote_path,
@@ -935,9 +927,7 @@ pub fn download_file(
             }
         });
 
-        let r = engine
-            .download(task.clone(), semaphore, cancellation_token, resume_spec)
-            .await;
+        let r = engine.download(task.clone(), semaphore, cancellation_token).await;
 
         // 收尾：停轮询，并以任务终态补报一次，保证 UI 一定拿到 100%（成功）或末值（失败）
         poller.abort();
@@ -1610,6 +1600,8 @@ pub fn create_share(
 #[derive(uniffi::Record)]
 pub struct ShareSummary {
     pub share_id: i64,
+    /// 分享代表项的网盘文件 ID，用于在目录列表中按身份定位，避免路径格式差异造成漏项。
+    pub fs_id: i64,
     /// 从 typical_path 取的文件名
     pub title: String,
     /// 分享的代表路径（typical_path）
@@ -1665,19 +1657,47 @@ pub fn share_list_shares(cred: Credentials, page: i32) -> Result<SharePage, Core
             },
         });
     }
+    // typicalPath 是列表接口给的代表路径，文件移动/改名后可能已经过期。
+    // 分享记录还带 fsIds，用当前 fs_id 元信息覆盖旧路径，保证点击后能定位到现位置。
+    let fs_ids: Vec<u64> = resp
+        .list
+        .iter()
+        .flat_map(|record| record.fs_ids.iter().copied())
+        .filter(|id| *id > 0)
+        .map(|id| id as u64)
+        .collect();
+    let current_paths: std::collections::HashMap<u64, String> = runtime()
+        .block_on(async { client.filemetas_by_fs_ids(&fs_ids).await })
+        .map(|meta| {
+            meta.list
+                .into_iter()
+                .map(|item| (item.fs_id, item.path))
+                .collect()
+        })
+        .unwrap_or_default();
+
     let now = now_epoch_secs();
     let shares = resp
         .list
         .into_iter()
         .map(|r| {
             // 先做只读计算（filename/expire_at 借 &r），再搬字段，避免部分移动后不能再借
-            let title = r.filename().to_string();
+            let current_item = r
+                .fs_ids
+                .iter()
+                .filter_map(|id| u64::try_from(*id).ok())
+                .find_map(|id| current_paths.get(&id).cloned().map(|path| (id, path)));
+            let (fs_id, path) = current_item
+                .map(|(id, path)| (id as i64, path))
+                .unwrap_or_else(|| (r.fs_ids.first().copied().unwrap_or_default(), r.typical_path.clone()));
+            let title = path.rsplit('/').next().unwrap_or(&path).to_string();
             let expire_at = r.expire_at(now);
             let expired_type = r.expired_type;
             ShareSummary {
                 share_id: r.share_id as i64,
+                fs_id,
                 title,
-                path: r.typical_path,
+                path,
                 link: r.shortlink,
                 view_count: r.view_count,
                 status: r.status,

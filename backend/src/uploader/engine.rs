@@ -99,9 +99,16 @@ pub struct UploadEngine {
     vip_type: VipType,
     /// 最大重试次数
     max_retries: u32,
+    /// 可选的断点续传会话（uploadid + 已校验的分片 MD5）。
+    resume_session: Option<(String, String)>,
 }
 
 impl UploadEngine {
+    /// 使用上层共享的暂停标记，供直接驱动引擎的调用方控制暂停/恢复。
+    pub fn with_pause_flag(mut self, pause_flag: Arc<AtomicBool>) -> Self {
+        self.is_paused = pause_flag;
+        self
+    }
     /// 创建新的上传引擎（使用默认重试次数）
     pub fn new(
         client: NetdiskClient,
@@ -144,7 +151,14 @@ impl UploadEngine {
             last_speed_bytes: Arc::new(AtomicU64::new(0)),
             vip_type,
             max_retries,
+            resume_session: None,
         }
+    }
+
+    /// 复用已验证的百度 uploadid 与 block_list 继续上传。
+    pub fn with_resume(mut self, upload_id: String, block_list: String) -> Self {
+        self.resume_session = Some((upload_id, block_list));
+        self
     }
 
     /// 获取已上传字节数
@@ -194,9 +208,9 @@ impl UploadEngine {
             "计算 block_list: {:?}, vip_type={:?}",
             local_path, self.vip_type
         );
-        let block_list =
+        let calculated_block_list =
             RapidUploadChecker::calculate_block_list(&local_path, self.vip_type).await?;
-        info!("block_list 计算完成: {}", block_list);
+        info!("block_list 计算完成: {}", calculated_block_list);
 
         // 检查取消
         if self.cancel_token.is_cancelled() {
@@ -209,21 +223,26 @@ impl UploadEngine {
             crate::uploader::conflict::conflict_strategy_to_rtype(task.conflict_strategy)
         };
 
-        let precreate_response = self
-            .client
-            .precreate(&remote_path, total_size, &block_list, rtype)
-            .await?;
-
-        // 检查是否秒传成功（precreate 也可能触发秒传）
-        if precreate_response.is_rapid_upload() {
-            info!("预创建时秒传成功: {}", remote_path);
-            return Ok(());
-        }
-
-        let upload_id = precreate_response.uploadid.clone();
-        if upload_id.is_empty() {
-            return Err(anyhow::anyhow!("预创建失败：未获取到 uploadid"));
-        }
+        let (upload_id, block_list) = if let Some((upload_id, block_list)) = self.resume_session.clone() {
+            if block_list != calculated_block_list {
+                anyhow::bail!("续传文件内容与原上传会话不一致");
+            }
+            (upload_id, block_list)
+        } else {
+            let precreate_response = self.client
+                .precreate(&remote_path, total_size, &calculated_block_list, rtype)
+                .await?;
+            if precreate_response.is_rapid_upload() {
+                info!("预创建时秒传成功: {}", remote_path);
+                return Ok(());
+            }
+            let upload_id = precreate_response.uploadid.clone();
+            if upload_id.is_empty() {
+                return Err(anyhow::anyhow!("预创建失败：未获取到 uploadid"));
+            }
+            (upload_id, calculated_block_list)
+        };
+        self.task.lock().await.upload_id = Some(upload_id.clone());
 
         // 3. 执行普通分片上传
         self.task.lock().await.mark_uploading();

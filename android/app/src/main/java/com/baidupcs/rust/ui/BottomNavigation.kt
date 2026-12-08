@@ -86,6 +86,8 @@ private const val TAB_TRANSITION_DURATION_MS = 200
 /** Miuix app tabs and the shared expanding cloud-search control. */
 object BottomNavigation {
     const val EXTRA_MY_TAB = "com.baidupcs.rust.extra.MY_TAB"
+    const val EXTRA_WARMING_MY_PAGE = "com.baidupcs.rust.extra.WARMING_MY_PAGE"
+    const val EXTRA_WARM_PAGE = "com.baidupcs.rust.extra.WARM_PAGE"
     const val EXTRA_SEARCH_QUERY = "com.baidupcs.rust.extra.SEARCH_QUERY"
     const val EXTRA_REVEAL_SEARCH = "com.baidupcs.rust.extra.REVEAL_SEARCH"
 
@@ -396,7 +398,7 @@ object BottomNavigation {
     private fun BaseActivity.openTab(destination: Class<*>, myTab: Boolean, selected: Int) {
         if ((selected == 1) == myTab) return
         val intent = Intent(this, destination).apply {
-            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             if (myTab) {
                 putExtra(EXTRA_MY_TAB, true)
             } else if (selected == 1) {
@@ -411,7 +413,7 @@ object BottomNavigation {
 
     private fun BaseActivity.openFilesForSearch(query: String) {
         val intent = Intent(this, FilesActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             putExtra(EXTRA_SEARCH_QUERY, query)
         }
         startActivity(intent)
