@@ -231,7 +231,9 @@ pub fn list_files(
             md5: f.md5,
             server_mtime: f.server_mtime,
             category: f.category,
-            thumbnail_url: f.thumbnail,
+            thumbnail_url: f
+                .thumbs
+                .and_then(|thumbs| thumbs.url1.or(thumbs.url2).or(thumbs.url3)),
         })
         .collect())
 }
@@ -279,7 +281,9 @@ pub fn search_files(
                 md5: f.md5,
                 server_mtime: f.server_mtime,
                 category: f.category,
-                thumbnail_url: f.thumbnail,
+                thumbnail_url: f
+                    .thumbs
+                    .and_then(|thumbs| thumbs.url1.or(thumbs.url2).or(thumbs.url3)),
             });
         }
     }
@@ -338,7 +342,9 @@ pub fn list_by_category(
             md5: f.md5,
             server_mtime: f.server_mtime,
             category: f.category,
-            thumbnail_url: f.thumbnail,
+            thumbnail_url: f
+                .thumbs
+                .and_then(|thumbs| thumbs.url1.or(thumbs.url2).or(thumbs.url3)),
         })
         .collect())
 }

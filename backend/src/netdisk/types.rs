@@ -39,6 +39,21 @@ pub struct FileItem {
 
     /// 本地修改时间
     pub local_mtime: i64,
+
+    /// 网盘列表返回的媒体缩略图。`web=1` 时图片项可能提供该字段。
+    #[serde(default)]
+    pub thumbs: Option<FileThumbs>,
+}
+
+/// 百度列表接口的缩略图链接（小图优先，备用尺寸按需回退）。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FileThumbs {
+    #[serde(default)]
+    pub url1: Option<String>,
+    #[serde(default)]
+    pub url2: Option<String>,
+    #[serde(default)]
+    pub url3: Option<String>,
 }
 
 /// 回收站中的文件或目录。回收站使用临时 fs_id 进行恢复，path 表示原路径。
