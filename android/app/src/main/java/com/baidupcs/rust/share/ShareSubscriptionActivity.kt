@@ -3,12 +3,16 @@ package com.baidupcs.rust.share
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Bundle
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
@@ -17,6 +21,8 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
 import com.baidupcs.rust.data.AppSettings
@@ -34,15 +40,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.DropdownArrowEndAction
+import top.yukonga.miuix.kmp.basic.DropdownImpl
+import top.yukonga.miuix.kmp.basic.DropdownItem
+import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 
 /**
  * 分享订阅页（§模块 A5）：列出本机订阅的分享链接，逐条「立即检查 / 编辑 / 删除」，失效的标「已失效」并停检。
  *
- * 页内还可调「检查间隔」四档单选与打开「允许后台及时检查」（电池豁免）。数据存 [ShareSubscriptionStore]（本机），
+ * 页内还可调「检查间隔」四档下拉选择与打开「允许后台及时检查」（电池豁免）。数据存 [ShareSubscriptionStore]（本机），
  * 检查复用 [ShareUpdateChecker]（走 §7 分享枚举 FFI）；周期/一次性调度交 [ShareSubscriptionScheduler]。
  *
  * 页面使用 Miuix Compose；检查与调度继续由原本地存储和 Worker 承担。
@@ -55,6 +65,7 @@ class ShareSubscriptionActivity : BaseActivity() {
     private var subscriptions by mutableStateOf<List<ShareSubscription>>(emptyList())
     private var status by mutableStateOf("")
     private var interval by mutableStateOf(AppSettings.INTERVAL_KEYS.first())
+    private var intervalMenuVisible by mutableStateOf(false)
     private var editorVisible by mutableStateOf(false)
     private var editorTarget by mutableStateOf<ShareSubscription?>(null)
     private var editorName by mutableStateOf("")
@@ -98,12 +109,39 @@ class ShareSubscriptionActivity : BaseActivity() {
                 TextButton("新增订阅", { showEditor(null) })
                 TextButton("检查全部", { checkAll() })
             }
-            SmallTitle("检查间隔")
             Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(8.dp)) {
-                    AppSettings.intervalLabels().forEachIndexed { index, label ->
-                        val key = AppSettings.INTERVAL_KEYS[index]
-                        TextButton("${if (interval == key) "●" else "○"} $label", { applyInterval(key) })
+                Box(Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .clickable { intervalMenuVisible = true }
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("检查间隔")
+                        Spacer(Modifier.weight(1f))
+                        Text(AppSettings.intervalLabel(interval))
+                        DropdownArrowEndAction(actionColor = Color.Gray, modifier = Modifier.padding(start = 8.dp))
+                    }
+                    OverlayListPopup(
+                        show = intervalMenuVisible,
+                        enableWindowDim = false,
+                        onDismissRequest = { intervalMenuVisible = false },
+                        maxHeight = 240.dp,
+                    ) {
+                        ListPopupColumn {
+                            AppSettings.INTERVAL_KEYS.forEachIndexed { index, key ->
+                                DropdownImpl(
+                                    item = DropdownItem(text = AppSettings.intervalLabel(key)),
+                                    optionSize = AppSettings.INTERVAL_KEYS.size,
+                                    isSelected = interval == key,
+                                    index = index,
+                                    onSelectedIndexChange = { selectedIndex ->
+                                        applyInterval(AppSettings.INTERVAL_KEYS[selectedIndex])
+                                        intervalMenuVisible = false
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             }

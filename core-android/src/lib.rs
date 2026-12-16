@@ -233,7 +233,7 @@ pub fn list_files(
             category: f.category,
             thumbnail_url: f
                 .thumbs
-                .and_then(|thumbs| thumbs.url1.or(thumbs.url2).or(thumbs.url3)),
+                .and_then(baidu_netdisk_rust::netdisk::FileThumbs::preferred_url),
         })
         .collect())
 }
@@ -283,7 +283,7 @@ pub fn search_files(
                 category: f.category,
                 thumbnail_url: f
                     .thumbs
-                    .and_then(|thumbs| thumbs.url1.or(thumbs.url2).or(thumbs.url3)),
+                    .and_then(baidu_netdisk_rust::netdisk::FileThumbs::preferred_url),
             });
         }
     }
@@ -344,7 +344,7 @@ pub fn list_by_category(
             category: f.category,
             thumbnail_url: f
                 .thumbs
-                .and_then(|thumbs| thumbs.url1.or(thumbs.url2).or(thumbs.url3)),
+                .and_then(baidu_netdisk_rust::netdisk::FileThumbs::preferred_url),
         })
         .collect())
 }
@@ -1608,6 +1608,7 @@ pub struct ShareSummary {
     pub share_id: i64,
     /// 分享代表项的网盘文件 ID，用于在目录列表中按身份定位，避免路径格式差异造成漏项。
     pub fs_id: i64,
+    pub thumbnail_url: Option<String>,
     /// 从 typical_path 取的文件名
     pub title: String,
     /// 分享的代表路径（typical_path）
@@ -1672,15 +1673,60 @@ pub fn share_list_shares(cred: Credentials, page: i32) -> Result<SharePage, Core
         .filter(|id| *id > 0)
         .map(|id| id as u64)
         .collect();
-    let current_paths: std::collections::HashMap<u64, String> = runtime()
+    let mut current_files: std::collections::HashMap<u64, (String, Option<String>)> = runtime()
         .block_on(async { client.filemetas_by_fs_ids(&fs_ids).await })
         .map(|meta| {
             meta.list
                 .into_iter()
-                .map(|item| (item.fs_id, item.path))
+                .map(|item| {
+                    let thumbnail_url = item
+                        .thumbs
+                        .and_then(baidu_netdisk_rust::netdisk::FileThumbs::preferred_url);
+                    (item.fs_id, (item.path, thumbnail_url))
+                })
                 .collect()
         })
         .unwrap_or_default();
+
+    // 按 fs_id 调用 multimedia/filemetas 在部分账号会返回 errno=9019 need verify。
+    // 回退到已验证正常的 xpan/file?method=list&web=1：用 share/record 给出的 typicalPath
+    // 列出父目录并精确匹配文件，复用 FileItem.thumbs；如果 filemetas 已给当前路径则保留该路径。
+    let mut fallback_paths = Vec::new();
+    let mut seen_paths = std::collections::HashSet::new();
+    for record in &resp.list {
+        let needs_fallback = record.fs_ids.iter().any(|id| {
+            u64::try_from(*id)
+                .ok()
+                .and_then(|fs_id| current_files.get(&fs_id))
+                .is_none_or(|(_, thumbnail_url)| thumbnail_url.is_none())
+        });
+        if needs_fallback
+            && !record.typical_path.is_empty()
+            && seen_paths.insert(record.typical_path.clone())
+        {
+            fallback_paths.push(record.typical_path.clone());
+        }
+    }
+    if !fallback_paths.is_empty() {
+        if let Ok(fallback) = runtime().block_on(async { client.filemetas(&fallback_paths).await }) {
+            for item in fallback.list {
+                let thumbnail_url = item
+                    .thumbs
+                    .and_then(baidu_netdisk_rust::netdisk::FileThumbs::preferred_url);
+                current_files
+                    .entry(item.fs_id)
+                    .and_modify(|(current_path, current_thumbnail)| {
+                        if current_path.is_empty() {
+                            *current_path = item.path.clone();
+                        }
+                        if current_thumbnail.is_none() {
+                            *current_thumbnail = thumbnail_url.clone();
+                        }
+                    })
+                    .or_insert((item.path, thumbnail_url));
+            }
+        }
+    }
 
     let now = now_epoch_secs();
     let shares = resp
@@ -1692,16 +1738,17 @@ pub fn share_list_shares(cred: Credentials, page: i32) -> Result<SharePage, Core
                 .fs_ids
                 .iter()
                 .filter_map(|id| u64::try_from(*id).ok())
-                .find_map(|id| current_paths.get(&id).cloned().map(|path| (id, path)));
-            let (fs_id, path) = current_item
-                .map(|(id, path)| (id as i64, path))
-                .unwrap_or_else(|| (r.fs_ids.first().copied().unwrap_or_default(), r.typical_path.clone()));
+                .find_map(|id| current_files.get(&id).cloned().map(|(path, thumb)| (id, path, thumb)));
+            let (fs_id, path, thumbnail_url) = current_item
+                .map(|(id, path, thumb)| (id as i64, path, thumb))
+                .unwrap_or_else(|| (r.fs_ids.first().copied().unwrap_or_default(), r.typical_path.clone(), None));
             let title = path.rsplit('/').next().unwrap_or(&path).to_string();
             let expire_at = r.expire_at(now);
             let expired_type = r.expired_type;
             ShareSummary {
                 share_id: r.share_id as i64,
                 fs_id,
+                thumbnail_url,
                 title,
                 path,
                 link: r.shortlink,

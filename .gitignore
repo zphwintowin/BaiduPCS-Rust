@@ -35,6 +35,7 @@ logs/
 *.log
 
 # IDE
+.gradle-local/
 .vscode/
 .idea/
 *.swp

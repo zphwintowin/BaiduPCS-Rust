@@ -46,7 +46,7 @@ pub struct FileItem {
 }
 
 /// 百度列表接口的缩略图链接（小图优先，备用尺寸按需回退）。
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileThumbs {
     #[serde(default)]
     pub url1: Option<String>,
@@ -54,6 +54,15 @@ pub struct FileThumbs {
     pub url2: Option<String>,
     #[serde(default)]
     pub url3: Option<String>,
+}
+
+impl FileThumbs {
+    pub fn preferred_url(self) -> Option<String> {
+        [self.url1, self.url2, self.url3]
+            .into_iter()
+            .flatten()
+            .find(|url| !url.trim().is_empty())
+    }
 }
 
 /// 回收站中的文件或目录。回收站使用临时 fs_id 进行恢复，path 表示原路径。
@@ -64,8 +73,10 @@ pub struct RecycleBinItem {
     pub server_filename: String,
     pub size: u64,
     pub isdir: i32,
+    pub category: i32,
     pub delete_time: Option<i64>,
     pub remaining_days: Option<i64>,
+    pub thumbnail_url: Option<String>,
 }
 
 impl FileItem {
@@ -973,6 +984,10 @@ pub struct FileMetaInfo {
 
     /// 服务器修改时间
     pub server_mtime: i64,
+
+    /// Media thumbnail URL returned when `thumb=1`.
+    #[serde(default)]
+    pub thumbs: Option<FileThumbs>,
 }
 
 /// 文件元信息响应

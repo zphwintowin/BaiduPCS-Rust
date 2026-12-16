@@ -8,7 +8,6 @@ import android.os.Bundle
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -43,15 +42,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.baidupcs.rust.core.CoreBridge
 import com.baidupcs.rust.core.ShareSummary
 import com.baidupcs.rust.data.CredentialsStore
+import com.baidupcs.rust.files.MediaThumbnail
+import com.baidupcs.rust.ui.PreviewSupport
 import com.baidupcs.rust.ui.BaseActivity
 import com.baidupcs.rust.ui.BottomNavigation
 import com.baidupcs.rust.ui.PcsConfirmDialog
@@ -101,9 +102,8 @@ class ShareManageActivity : BaseActivity() {
                 Modifier.fillMaxWidth().height(40.dp).padding(start = 28.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                Text("长按分享项复制链接", maxLines = 1, fontSize = 14.sp, color = Color(0xFF666666))
+                Text("长按分享项复制链接", maxLines = 1, fontSize = 16.sp, color = Color(0xFF666666))
             }
-            Box(Modifier.fillMaxWidth().height(1.dp).shadow(4.dp).background(Color(0xFFDADADA)))
             if (status.isNotBlank()) Text(status, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             if (items.isEmpty() && !loading && status.isBlank()) {
                 Text("暂无分享记录", Modifier.padding(16.dp))
@@ -135,6 +135,9 @@ class ShareManageActivity : BaseActivity() {
     @OptIn(ExperimentalFoundationApi::class)
     @Composable
     private fun ShareRow(share: ShareSummary) {
+        val thumbnailUrl = share.thumbnailUrl?.takeIf {
+            PreviewSupport.hasThumbnail(share.title) && it.isNotBlank()
+        }
         var offset by remember(share.shareId) { mutableFloatStateOf(0f) }
         val scope = rememberCoroutineScope()
         var animation by remember(share.shareId) { mutableStateOf<Job?>(null) }
@@ -173,28 +176,56 @@ class ShareManageActivity : BaseActivity() {
                         onLongClick = { copyCompleteLink(share) },
                     ),
             ) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        val name = share.title.ifBlank { share.path.substringAfterLast('/') }
-                        val isProbablyFolder = '.' !in name.substringAfterLast('/')
-                        Text(if (isProbablyFolder) "📁" else "📄", Modifier.width(36.dp), fontSize = 22.sp)
-                        Text(name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val name = share.title.ifBlank { share.path.substringAfterLast('/') }
+                val isProbablyFolder = '.' !in name.substringAfterLast('/')
+                val directoryPath = share.path.substringBeforeLast('/').ifEmpty { "/" }
+                val displayPath = if (directoryPath == "/") "我的网盘/" else "我的网盘$directoryPath"
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    MediaThumbnail(thumbnailUrl, Modifier.size(36.dp)) {
+                        Text(if (isProbablyFolder) "📁" else "📄", Modifier.fillMaxSize(), fontSize = 22.sp)
                     }
-                    val directoryPath = share.path.substringBeforeLast('/').ifEmpty { "/" }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            name,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = displayPath,
+                            modifier = Modifier.widthIn(max = 280.dp).combinedClickable(
+                                onClick = { openCloudPath(share.path, share.fsId) },
+                                onLongClick = { copyCompleteLink(share) },
+                            ),
+                            color = Color(0xFF1677FF),
+                            fontSize = 12.sp,
+                            textDecoration = TextDecoration.Underline,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     Text(
-                        directoryPath,
-                        modifier = Modifier.widthIn(max = 280.dp).combinedClickable(
-                            onClick = { openCloudPath(share.path, share.fsId) },
-                            onLongClick = { copyCompleteLink(share) },
-                        ),
-                        color = Color(0xFF777777),
+                        shareRemainingTime(share),
                         fontSize = 12.sp,
+                        color = Color.Gray,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
         }
+    }
+
+    private fun shareRemainingTime(share: ShareSummary): String {
+        if (share.expiredType == -1) return "已过期"
+        if (share.expiredType == 1) return "永久有效"
+        if (share.expireAt <= 0L) return "有效期未知"
+        val remainingSeconds = share.expireAt - System.currentTimeMillis() / 1000L
+        if (remainingSeconds <= 0L) return "已过期"
+        val remainingDays = (remainingSeconds + 86_399L) / 86_400L
+        return "剩余${remainingDays}天"
     }
 
     private fun openCloudPath(path: String, fsId: Long) {
@@ -209,11 +240,9 @@ class ShareManageActivity : BaseActivity() {
 
     private fun copyCompleteLink(share: ShareSummary) {
         val cred = CredentialsStore(this).load() ?: run { toast("未登录"); return }
-        status = "正在获取提取码…"
         pageScope.launch {
             val result = runCatching { CoreBridge.shareDetailCore(cred, share.shareId) }
             if (isFinishing || isDestroyed) return@launch
-            status = ""
             result.onSuccess { detail ->
                 val value = if (detail.pwd.isBlank()) share.link else "${share.link}?pwd=${detail.pwd}\n提取码：${detail.pwd}"
                 val manager = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager

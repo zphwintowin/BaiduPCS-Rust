@@ -36,6 +36,7 @@ pub struct RecycleEntry {
     pub is_dir: bool,
     pub delete_time: Option<i64>,
     pub remaining_days: Option<i64>,
+    pub thumbnail_url: Option<String>,
 }
 
 fn runtime() -> &'static tokio::runtime::Runtime {
@@ -99,6 +100,7 @@ impl From<RecycleBinItem> for RecycleEntry {
             is_dir: item.isdir == 1,
             delete_time: item.delete_time,
             remaining_days: item.remaining_days,
+            thumbnail_url: item.thumbnail_url,
         }
     }
 }
@@ -120,7 +122,37 @@ pub fn list_recycle_bin(
             .list_recycle_bin(start, limit)
             .await
             .map_err(map_error)?;
-        Ok(entries.into_iter().map(RecycleEntry::from).collect())
+        let file_ids: Vec<u64> = entries
+            .iter()
+            .filter(|item| {
+                item.isdir != 1
+                    && matches!(item.category, 1 | 3)
+                    && item.thumbnail_url.is_none()
+            })
+            .map(|item| item.fs_id)
+            .collect();
+        let mut thumbnails = std::collections::HashMap::new();
+        for batch in file_ids.chunks(100) {
+            if let Ok(meta) = client.filemetas_by_fs_ids(batch).await {
+                for item in meta.list {
+                    if let Some(url) = item
+                        .thumbs
+                        .and_then(baidu_netdisk_rust::netdisk::FileThumbs::preferred_url)
+                    {
+                        thumbnails.insert(item.fs_id, url);
+                    }
+                }
+            }
+        }
+        Ok(entries
+            .into_iter()
+            .map(|mut item| {
+                if item.thumbnail_url.is_none() {
+                    item.thumbnail_url = thumbnails.get(&item.fs_id).cloned();
+                }
+                RecycleEntry::from(item)
+            })
+            .collect())
     })
 }
 

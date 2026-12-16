@@ -1256,6 +1256,7 @@ impl NetdiskClient {
                     dlink: None,
                     server_ctime: item.server_ctime,
                     server_mtime: item.server_mtime,
+                    thumbs: item.thumbs,
                 }),
                 None => debug!("filemetas: 未在父目录中匹配到文件: {}", path),
             }
@@ -1291,7 +1292,7 @@ impl NetdiskClient {
                 ("method", "filemetas"),
                 ("fsids", fsids.as_str()),
                 ("dlink", "0"),
-                ("thumb", "0"),
+                ("thumb", "1"),
                 ("extra", "1"),
                 ("clienttype", "0"),
                 ("web", "1"),
@@ -4215,14 +4216,21 @@ impl NetdiskClient {
                     .or_else(|| path.rsplit('/').next().map(str::to_string))
                     .unwrap_or_else(|| path.clone());
                 let isdir = number("isdir").unwrap_or(0) as i32;
+                let thumbnail_url = entry
+                    .get("thumbs")
+                    .cloned()
+                    .and_then(|thumbs| serde_json::from_value::<crate::netdisk::FileThumbs>(thumbs).ok())
+                    .and_then(crate::netdisk::FileThumbs::preferred_url);
                 Ok(crate::netdisk::RecycleBinItem {
                     fs_id,
                     path,
                     server_filename,
                     size: number("size").unwrap_or(0),
                     isdir,
+                    category: number("category").unwrap_or(0) as i32,
                     delete_time: number("server_mtime").and_then(|v| i64::try_from(v).ok()).filter(|v| *v > 0),
                     remaining_days: number("leftTime").and_then(|v| i64::try_from(v).ok()),
+                    thumbnail_url,
                 })
             })
             .collect()

@@ -45,6 +45,20 @@ docker run -d --name baidupcs \
 
 ## Android
 
+### Windows 本机快速构建与安装
+
+仓库脚本 [scripts/android-build.ps1](../scripts/android-build.ps1) 只构建 Android `debug` 包，不运行 Rust、前端或测试任务；默认离线执行 `:app:assembleDebug`，`install` 模式执行 `:app:installDebug` 并覆盖安装到已连接设备。它直接复用本机已解压的 Gradle 9.6.0、JDK、Android SDK 和仓库内 `.gradle-local` 缓存，不调用 Wrapper 下载发行版，也不清理构建产物。
+
+```powershell
+# 仅构建 Android debug APK
+.\scripts\android-build.ps1
+
+# 构建并安装到已连接设备
+.\scripts\android-build.ps1 install
+```
+
+本机默认路径为 `E:\ruanjian\java`、`D:\ruanjian\Android\Sdk` 和 `D:\DevCache\gradle\wrapper\dists\gradle-9.6.0-bin`；可通过 `-JavaHome`、`-AndroidSdk`、`-GradleDistributionRoot` 覆盖。脚本在仓库 `.gradle-local` 下使用 Gradle 缓存，缺少本地发行版或依赖时会明确失败，不会自动联网下载。
+
 Rust 核心先出 `.so`，再让 Gradle 打包：
 
 ```bash

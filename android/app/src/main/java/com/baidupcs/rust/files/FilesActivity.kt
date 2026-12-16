@@ -63,7 +63,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.zIndex
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -3046,16 +3045,6 @@ class FilesActivity : BaseActivity() {
         val url = entry.thumbnailUrl?.takeIf {
             !entry.isDir && !encFile && PreviewSupport.hasThumbnail(entry.filename) && it.isNotBlank()
         }
-        val thumbnail = remember(entry.fsId, url) { mutableStateOf<Bitmap?>(null) }
-        LaunchedEffect(entry.fsId, url) {
-            if (url != null) {
-                thumbnail.value = runCatching {
-                    withContext(Dispatchers.IO) {
-                        ThumbnailCache.load(this@FilesActivity, url, settingsStore.load().cacheThumbnails)
-                    }
-                }.getOrNull()
-            }
-        }
         val meta = when {
             entry.isDir -> "更新时间：${formatEpochSec(entry.serverMtime)}" + if (encDir) " · 🔒加密目录" else ""
             mapping != null -> "${humanSize(mapping.fileSize)} · 🔒已加密（原名 ${mapping.originalName}）· ${formatEpochSec(entry.serverMtime)}"
@@ -3073,9 +3062,9 @@ class FilesActivity : BaseActivity() {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                val bitmap = thumbnail.value
-                if (bitmap != null) Image(bitmap.asImageBitmap(), contentDescription = null, modifier = Modifier.size(36.dp), contentScale = ContentScale.Crop)
-                else Text(icon, Modifier.size(36.dp).padding(top = 3.dp))
+                MediaThumbnail(url, Modifier.size(36.dp)) {
+                    Text(icon, Modifier.fillMaxSize().padding(top = 3.dp))
+                }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(mapping?.originalName ?: entry.filename, Modifier.fillMaxWidth())
                     Text(meta, Modifier.fillMaxWidth(), fontSize = 12.sp, color = Color.Gray)

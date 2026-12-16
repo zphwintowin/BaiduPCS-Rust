@@ -33,16 +33,16 @@
 | `MainActivity` | 「我的」页：账号与容量状态、按用途分组的入口（账号 / 网盘与传输 / 分享 / 备份 / 系统）；顶部不显示「我的」标题、BDUSS 和目录浏览提示；云端存档恢复提示也使用 Miuix Compose | 底栏用户图标 |
 | `account/AccountActivity` | 多账号管理；已迁移到公共 Miuix 主题、卡片、按钮与对话框 | 「我的」→「账号管理」 |
 | `files/FilesActivity` | 网盘浏览、面包屑、排序、搜索、缩略图、预览、单文件与文件夹下载、上传、重命名/删除/移动/复制/分享。文件行、面包屑、状态、加载更多页脚、操作按钮及常用选择/确认/输入弹窗已用 Miuix Compose；文件列表和网盘目录选择器均使用 LazyColumn。`FilesSupport`、`DownloadPlanner`、`PreviewCache`、`ThumbnailCache` 是拆出的业务辅助层 | 默认首页文件 Tab |
-| `files/RecycleBinActivity` | 文件列表卡片；左滑恢复、长按进入多选、批量恢复/永久删除与清空回收站 | 「我的」→「回收站」 |
+| `files/RecycleBinActivity` | 文件列表卡片与图片/视频缩略图；左滑恢复、长按进入多选、批量恢复/永久删除与清空回收站 | 「我的」→「回收站」 |
 | `files/StreamVideoActivity` | Miuix 标题、播放状态、播放按钮及失败确认；视频 SurfaceView 和 SeekBar 仍使用 Android 播放控件。在线播放使用 Media3 ExoPlayer 和百度 HLS 转码流 | 网盘文件页点视频（未加密） |
 | `download/DownloadListActivity` | Miuix 惰性列表与卡片；取消任务、整组删除和删除记录确认均使用 Miuix 弹窗，并支持勾选是否删除本地成品 | 传输中心「下载」页管理入口、下载通知 |
 | `upload/UploadListActivity` | Miuix 惰性列表与卡片，任务操作及取消上传二次确认均使用 Miuix | 传输中心「上传」页管理入口 |
 | `clouddl/CloudDlActivity` | Miuix 输入框、卡片、操作按钮与统一确认弹窗，保留离线下载轮询 | 传输中心「云添加」管理入口 |
-| `share/ShareManageActivity` | 固定表头提示“长按分享项复制链接”，下方阴影分隔线不随列表滚动；带文件/文件夹图标的分享名与小号云端路径列表；点击路径复用已存在的网盘文件页 Activity 和目录缓存，通过分享记录 fs_id 查询当前路径并在目录列表内定位，缓存未命中时保留当前列表直到新目录首屏就绪；目标不在缓存页时继续翻页；返回回到分享管理；长按取提取码并复制完整分享口令，左滑取消分享；「我的」页渲染后后台预取第一页，滚动到底自动续页 | 「我的」→「分享管理」 |
+| `share/ShareManageActivity` | 固定表头提示“长按分享项复制链接”（16sp，左对齐、两字缩进，无分割线）；按回收站样式排列缩略图、标题/次级路径、右侧有效期；次级路径显示为蓝色下划线链接，并完整呈现“我的网盘/”或“我的网盘/我的资源”链路；媒体项显示图片/视频缩略图；通过分享记录 fs_id 查询当前路径并在目录列表内定位，缓存未命中时保留当前列表直到新目录首屏就绪；目标不在缓存页时继续翻页；返回回到分享管理；长按复制完整分享口令，左滑以文字按钮取消分享；「我的」页渲染后后台预取第一页，滚动到底自动续页 | 「我的」→「分享管理」 |
 | `settings/EncryptionActivity` | Miuix 卡片、按钮与统一确认弹窗，保留密钥及映射导入导出 | 「我的」→「加密」 |
 | `settings/ArchiveActivity` | Miuix 卡片、目标选择、操作按钮、确认弹窗和 WebDAV/网盘配置输入弹窗；密码字段保持遮罩 | 「我的」→「备份与恢复」 |
 | `login/LoginActivity` | Miuix 登录方式切换、扫码状态与退出确认；网页登录继续由 Android WebView 承载，保留 Cookie 轮询和扫码登录流程 | 首次启动 / 添加账号 |
-| `share/ShareSubscriptionActivity` | Miuix 订阅列表、间隔选择、订阅编辑与删除确认；保留后台检查和电池优化授权 | 「我的」→「分享订阅」 |
+| `share/ShareSubscriptionActivity` | Miuix 订阅列表与检查间隔下拉选择、订阅编辑与删除确认；保留后台检查和电池优化授权 | 「我的」→「分享订阅」 |
 | `backup/BackupActivity` | Miuix 开关、备份选项、状态卡片、省电授权入口、相册选择弹窗和相册权限说明；保留配置与备份编排 | 「我的」→「自动备份设置」 |
 | `share/ShareSyncActivity` | Miuix 双树列表、三态勾选、目标输入、确认与可取消进度弹窗；保留同步索引和操作编排 | 订阅行「同步…」 |
 | `transfer/ShareTransferController` | 分享链接表单、列表分页、目标目录选择及转存 | 首页快捷菜单「转存」浮层 |
@@ -70,7 +70,9 @@
 ### 列表缩略图与缓存
 
 - 百度 `/api/list` 与 `xpan/multimedia?method=categorylist` 的文件项可带 `thumbs.url1/url2/url3`。Rust `FileItem` 取 `url1`（小图，缺失时回退 url2/url3），经 Android `FileEntry.thumbnailUrl` 传到 Kotlin；列表行只有扩展名命中 `PreviewSupport` 的图片/视频白名单且有缩略图 URL、并成功解码时才替换默认文字图标为缩略图，其他文件及目录始终显示默认图标。列表缩略图尺寸为 36dp。
-- `files/ThumbnailCache` 以缩略图 URL 的 SHA-256 命名文件，避免把签名 URL 原文写入文件名；百度 URL 含过期签名，每次列表刷新取得新 URL。网络取图走已有 `CoreBridge.fetchUrlBytesCore`，在 IO 协程中解码，行复用时校验条目 tag 后才更新图像。
+- `files/MediaThumbnail` 是文件行共用的 Compose 预览组件，集中处理 URL 图片加载、IO 切换、图片裁切及占位图；网盘文件列表、分享管理和回收站都调用它，页面各自只判断缩略图 URL 是否适用于该条目并提供默认图标。这样列表保持同样的 36dp 预览尺寸和加载/回退表现。
+- 分享管理先通过分享记录的 `fs_id` 批量调用 `filemetas` 并请求 `thumb=1`，将缩略图 URL 随 `ShareSummary` 传给行组件。**真机抓取（2026-12-10）发现该 `filemetas` 请求返回 `errno=9019: need verify`。**已添加回退：元信息请求失败、没有返回目标文件，或目标文件没有缩略图 URL 时，使用分享记录的 `typicalPath` 调用按路径元信息查询；该查询实际复用正常的 `xpan/file?method=list&web=1` 父目录列表，并按完整路径精确匹配 `fs_id`，回填路径和 `thumbs.url1/url2/url3`。真机验证中两个父目录请求均成功，55 个列表项中 4 个带非空缩略图 URL，两个分享记录的 `fs_id` 均匹配到带缩略图 URL 的条目。回收站优先读回收站响应内的 `thumbs`，仅对 `category` 为视频/图片且缺少缩略图的文件按 `fs_id` 分批查询媒体元信息；接口查不到可用 URL 时保留默认图标。其他类别及目录不会触发补充元信息请求。
+- `files/ThumbnailCache` 以缩略图 URL 的 SHA-256 命名文件，避免把签名 URL 原文写入文件名；百度 URL 含过期签名，每次列表刷新取得新 URL。`MediaThumbnail` 通过 `CoreBridge.fetchUrlBytesCore` 在 IO 协程读取缓存/网络数据并解码，行复用或 URL 变化会取消旧加载并重置预览状态。
 - 设置的 `cacheThumbnails` 默认 `true`。开启时命中并写入 `cacheDir/thumbnails/`；关闭时仍获取显示图片，但不读写持久缓存，每次列表重新加载都会重新请求。设置页「清理缓存」增加独立的「图片和视频缩略图」类别，可统计并手动删除。
 
 ### 网盘 Tab 切换与目录刷新
@@ -123,7 +125,7 @@
 - 普通模式左滑条目露出恢复操作，松手后平滑吸附；文件名超长单行截断。长按进入多选，右侧显示小型选择框、底部一体式浮栏提供带文字说明的永久删除/恢复/全选图标。多选时禁止条目左滑和下拉刷新，返回退出多选；从右侧较大的选择区域向下拖动可连续选择当前可见条目，列表左侧保留滚动手势。普通模式的下拉刷新仅在列表滚回顶部时触发，刷新时保留旧列表并显示转圈，成功后替换第一页，失败时保留旧列表；若已有加载任务而重复触发刷新，则立即关闭下拉控件先行显示的转圈。顶部不显示全部清除按钮。
 - 回收站第一页按账号保存在进程内 3 分钟，页面重建时先恢复快照，避免列表反复显示加载文案；冷启动预热完成后复用该页，主动下拉仍会重新核对云端。
 - 条目只有在横向位移达到系统触摸阈值的两倍且明显大于纵向位移时才接管左滑，纵向滚动优先；横向手势直接消费事件，不切换整张列表的滚动开关。多选区域使用固定触控高度，避免 intrinsic 测量；进入多选不会撑大行间距。多选浮栏的宽高、底部位置和图标尺寸与首页底栏一致，保留操作文字。
-- 回收站列表将 `server_mtime` 和 `leftTime` 分别作为删除时间、剩余天数传到 Android；字段缺失时显示未知。用户提供的 29 条响应样本中，两字段与约 120 天保留期相符；字段语义及单位仍需更多样本和真机核对。手势及连续拖选尚待真机验证。
+- 回收站列表将 `server_mtime` 和 `leftTime` 分别作为删除时间、剩余天数传到 Android；字段缺失时显示未知。图片/视频从回收站条目或按 `fs_id` 查询的媒体元信息取得缩略图 URL，并交给公共 `MediaThumbnail`；失效或缺失 URL 时使用文件类型图标。用户提供的 29 条响应样本中，两字段与约 120 天保留期相符；字段语义及单位仍需更多样本和真机核对。缩略图在已连接设备上尚未真机验收。
 
 ## 预览（哪些能看、怎么看）
 
@@ -218,6 +220,8 @@
 
 > 这些命令都只在开发机上验证过，遇到路径/权限差异自行调整。
 
+Windows 本机的定向 Android 构建/安装使用 [scripts/android-build.ps1](../scripts/android-build.ps1)，说明见 [build.md](build.md#windows-本机快速构建与安装)。它只执行 `:app:assembleDebug` 或 `:app:installDebug`，使用仓库 `.gradle-local` 缓存并带 `--offline`。
+
 ```powershell
 $adb = 'D:\ruanjian\Android\Sdk\platform-tools\adb.exe'   # PATH 里可能没有 adb
 & $adb devices -l
@@ -250,4 +254,4 @@ $c = (& $adb shell cat /sdcard/ui.xml) -join "`n"
   而「事后复盘」靠 `log/Logger` 落盘（见 [logging.md](logging.md)）。
 - **PC 侧网络可能被代理挡住**（`web_fetch`/`curl` 报 `fetch failed` 或 `Failed to connect ... over proxy`），
   这不代表设备没网：设备侧 `curl https://pan.baidu.com/` 通常正常。
-- Gradle 需要写 `%USERPROFILE%\.gradle`，在受限沙箱里跑构建要放开该目录的写权限。
+- 默认 Gradle Wrapper 会在用户 Gradle 目录创建发行版锁文件；Windows 本机优先用 `scripts/android-build.ps1`，它直接调用已解压的 Gradle 并把 Gradle 缓存留在仓库 `.gradle-local`（该目录已加入 `.gitignore`）。

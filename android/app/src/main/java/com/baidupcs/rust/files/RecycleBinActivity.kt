@@ -76,6 +76,7 @@ import com.baidupcs.rust.ui.PullRefreshComposeView
 import com.baidupcs.rust.ui.BottomNavigation
 import com.baidupcs.rust.ui.humanSize
 import com.baidupcs.rust.ui.formatEpochSec
+import com.baidupcs.rust.ui.PreviewSupport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -194,6 +195,9 @@ class RecycleBinActivity : BaseActivity() {
     @OptIn(ExperimentalFoundationApi::class)
     @Composable
     private fun RecycleCard(entry: RecycleEntry, listState: LazyListState) {
+        val thumbnailUrl = entry.thumbnailUrl?.takeIf {
+            !entry.isDir && PreviewSupport.hasThumbnail(entry.filename) && it.isNotBlank()
+        }
         var offset by remember(entry.fsId) { mutableFloatStateOf(0f) }
         val scope = rememberCoroutineScope()
         var animation by remember(entry.fsId) { mutableStateOf<Job?>(null) }
@@ -244,7 +248,9 @@ class RecycleBinActivity : BaseActivity() {
                     onLongClick = { if (!selectMode) { selectMode = true; selected = setOf(entry.fsId) } },
                 )) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(if (entry.isDir) "📁" else "📄", Modifier.size(36.dp))
+                    MediaThumbnail(thumbnailUrl, Modifier.size(36.dp)) {
+                        Text(if (entry.isDir) "📁" else "📄", Modifier.fillMaxSize())
+                    }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(entry.filename, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("删除时间：${entry.deleteTime?.let(::formatEpochSec) ?: "未知"}", fontSize = 12.sp, color = Color.Gray)

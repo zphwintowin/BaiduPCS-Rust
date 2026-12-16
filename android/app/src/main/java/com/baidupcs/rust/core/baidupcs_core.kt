@@ -3011,6 +3011,8 @@ data class ShareSummary (
      */
     var `fsId`: kotlin.Long
     , 
+    var `thumbnailUrl`: kotlin.String?
+    , 
     /**
      * 从 typical_path 取的文件名
      */
@@ -3060,6 +3062,7 @@ public object FfiConverterTypeShareSummary: FfiConverterRustBuffer<ShareSummary>
         return ShareSummary(
             FfiConverterLong.read(buf),
             FfiConverterLong.read(buf),
+            FfiConverterOptionalString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
@@ -3073,6 +3076,7 @@ public object FfiConverterTypeShareSummary: FfiConverterRustBuffer<ShareSummary>
     override fun allocationSize(value: ShareSummary) = (
             FfiConverterLong.allocationSize(value.`shareId`) +
             FfiConverterLong.allocationSize(value.`fsId`) +
+            FfiConverterOptionalString.allocationSize(value.`thumbnailUrl`) +
             FfiConverterString.allocationSize(value.`title`) +
             FfiConverterString.allocationSize(value.`path`) +
             FfiConverterString.allocationSize(value.`link`) +
@@ -3085,6 +3089,7 @@ public object FfiConverterTypeShareSummary: FfiConverterRustBuffer<ShareSummary>
     override fun write(value: ShareSummary, buf: ByteBuffer) {
             FfiConverterLong.write(value.`shareId`, buf)
             FfiConverterLong.write(value.`fsId`, buf)
+            FfiConverterOptionalString.write(value.`thumbnailUrl`, buf)
             FfiConverterString.write(value.`title`, buf)
             FfiConverterString.write(value.`path`, buf)
             FfiConverterString.write(value.`link`, buf)

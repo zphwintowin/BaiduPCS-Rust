@@ -1146,6 +1146,8 @@ data class RecycleEntry (
     var `deleteTime`: kotlin.Long?
     , 
     var `remainingDays`: kotlin.Long?
+    , 
+    var `thumbnailUrl`: kotlin.String?
     
 ){
     
@@ -1169,6 +1171,7 @@ public object FfiConverterTypeRecycleEntry: FfiConverterRustBuffer<RecycleEntry>
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalLong.read(buf),
             FfiConverterOptionalLong.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -1179,7 +1182,8 @@ public object FfiConverterTypeRecycleEntry: FfiConverterRustBuffer<RecycleEntry>
             FfiConverterLong.allocationSize(value.`size`) +
             FfiConverterBoolean.allocationSize(value.`isDir`) +
             FfiConverterOptionalLong.allocationSize(value.`deleteTime`) +
-            FfiConverterOptionalLong.allocationSize(value.`remainingDays`)
+            FfiConverterOptionalLong.allocationSize(value.`remainingDays`) +
+            FfiConverterOptionalString.allocationSize(value.`thumbnailUrl`)
     )
 
     override fun write(value: RecycleEntry, buf: ByteBuffer) {
@@ -1190,6 +1194,7 @@ public object FfiConverterTypeRecycleEntry: FfiConverterRustBuffer<RecycleEntry>
             FfiConverterBoolean.write(value.`isDir`, buf)
             FfiConverterOptionalLong.write(value.`deleteTime`, buf)
             FfiConverterOptionalLong.write(value.`remainingDays`, buf)
+            FfiConverterOptionalString.write(value.`thumbnailUrl`, buf)
     }
 }
 
@@ -1346,6 +1351,38 @@ public object FfiConverterOptionalLong: FfiConverterRustBuffer<kotlin.Long?> {
         } else {
             buf.put(1)
             FfiConverterLong.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?> {
+    override fun read(buf: ByteBuffer): kotlin.String? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterString.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.String?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterString.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.String?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterString.write(value, buf)
         }
     }
 }
